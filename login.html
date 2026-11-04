@@ -58,7 +58,11 @@
       location.replace('index.html');
     } catch (err) {
       const m = err.message || 'Something went wrong.';
-      msg(/invalid login/i.test(m) ? 'Wrong username or password.' : /already registered|already exists/i.test(m) ? 'That username is taken.' : m, true);
+      msg(/invalid login/i.test(m) ? 'Wrong username or password.'
+        : /already registered|already exists/i.test(m) ? 'That username is taken.'
+        : /rate limit/i.test(m) ? 'Supabase is still trying to send a confirmation email. Turn "Confirm email" off in Supabase and delete the unconfirmed user, then try again.'
+        : /not confirmed/i.test(m) ? 'This account was made while email confirmation was on. Delete it in Supabase (Authentication → Users) and create it again.'
+        : m, true);
       $('#submit').disabled = false;
     }
   };
