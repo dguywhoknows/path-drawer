@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in · Path Drawer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+<script src="auth.js"></script>
+</head>
+<body class="authPage">
+<main class="authWrap">
+  <a class="brand" href="index.html">Path Drawer<span>VEX Override</span></a>
+  <div class="card authCard">
+    <div class="seg" id="authTabs"><button class="on" data-am="in">Sign in</button><button data-am="up">Create account</button></div>
+    <form id="authForm" novalidate>
+      <label>Username<input type="text" id="user" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required></label>
+      <label>Password<input type="password" id="password" autocomplete="current-password" minlength="8" required></label>
+      <button class="btn primary" type="submit" id="submit">Sign in</button>
+      <p class="muted" id="msg" role="status"></p>
+    </form>
+    <div id="setup" hidden><p>Accounts aren't set up yet. Your paths are saved in this browser.</p></div>
+  </div>
+  <p class="muted">Signed in, your saved paths sync to the cloud and follow you to any computer. Already have an email account from another app by dguywhoknows? Type the email as your username.</p>
+  <a class="btn small" href="index.html">Use without an account</a>
+</main>
+<script>
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const msg = (t, bad) => { $('#msg').textContent = t; $('#msg').style.color = bad ? 'var(--err)' : 'var(--muted)'; };
+  if (!Auth.enabled) { $('#authForm').hidden = true; $('#authTabs').hidden = true; $('#setup').hidden = false; return; }
+  if (Auth.token()) { location.replace('index.html'); return; }
+  let mode = 'in';
+  document.querySelectorAll('[data-am]').forEach((b) => (b.onclick = () => {
+    mode = b.dataset.am;
+    document.querySelectorAll('[data-am]').forEach((x) => x.classList.toggle('on', x === b));
+    $('#submit').textContent = mode === 'in' ? 'Sign in' : 'Create account';
+    $('#password').autocomplete = mode === 'in' ? 'current-password' : 'new-password';
+    msg('');
+  }));
+  $('#authForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const name = $('#user').value.trim().toLowerCase(), password = $('#password').value;
+    const isEmail = name.includes('@');
+    if (isEmail ? !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(name) : !/^[a-z0-9_.-]{3,24}$/.test(name)) return msg('Usernames are 3–24 letters, numbers, dots, dashes or underscores.', true);
+    if (!isEmail && mode === 'up' && /^[._-]|[._-]$/.test(name)) return msg("Usernames can't start or end with a dot, dash or underscore.", true);
+    const email = isEmail ? name : `${name}@${window.APP_CONFIG.usernameDomain}`;
+    if (password.length < 8) return msg('Use at least 8 characters for the password.', true);
+    $('#submit').disabled = true;
+    msg(mode === 'in' ? 'Signing in…' : 'Creating your account…');
+    try {
+      const c = await Auth.client();
+      const r = mode === 'in' ? await c.auth.signInWithPassword({ email, password }) : await c.auth.signUp({ email, password, options: { data: { username: name } } });
+      if (r.error) throw r.error;
+      if (mode === 'up' && !r.data.session) { msg('Account made, but Supabase is still set to confirm emails — turn "Confirm email" off in Supabase, then sign in.', true); $('#submit').disabled = false; return; }
+      location.replace('index.html');
+    } catch (err) {
+      const m = err.message || 'Something went wrong.';
+      msg(/invalid login/i.test(m) ? 'Wrong username or password.' : /already registered|already exists/i.test(m) ? 'That username is taken.' : m, true);
+      $('#submit').disabled = false;
+    }
+  };
+})();
+</script>
+</body>
+</html>
