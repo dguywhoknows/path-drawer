@@ -1713,6 +1713,10 @@ function loaderAlign(pose, ld) {
   }
   const travel = Math.atan2(stage[1] - pose.y, stage[0] - pose.x);
   if (back) {
+    if (pose.y > end[1] + 1) {
+      const C = [ld[0], pose.y], rev = Math.abs(wrap(Math.atan2(0, C[0] - E[0]) - pose.th)) > Math.PI / 2;
+      return { kind: 'segs', segs: [{ pts: [E, C], curve: false, reverse: rev }, { pts: [C, end], curve: false, reverse: true }] };
+    }
     const rev = Math.abs(wrap(travel - pose.th)) > Math.PI / 2;
     return { kind: 'segs', segs: [{ pts: [E, stage], curve: false, reverse: rev }, { pts: [stage, end], curve: false, reverse: true }] };
   }
@@ -1724,7 +1728,11 @@ function goalMove(pose, g, curve) {
   const L = app.cfg.robot.l, E = [pose.x, pose.y], d = Math.hypot(g.x - E[0], g.y - E[1]);
   if (d < L / 2 + 0.5) return { kind: 'none', msg: "Too close to drive straight there — move away from it first." };
   const ld = atLoader(pose);
-  const trip = ld && lastTrip(g, ld);
+  if (ld && backOnly() && Math.abs(g.x - E[0]) > L / 2 + 0.5 && g.y > E[1] + 0.5) {
+    const C = [E[0], g.y], rev = Math.abs(wrap(Math.PI / 2 - pose.th)) > Math.PI / 2;
+    return { kind: 'segs', segs: [{ pts: [E, C], curve: false, reverse: rev }, { pts: [C, [g.x - Math.sign(g.x - E[0]) * L / 2, g.y]], curve: false, reverse: true }] };
+  }
+  const trip = ld && !backOnly() && lastTrip(g, ld);
   if (trip) {
     const segs = chainSegs(trip.slice().reverse().map((i) => moveData(i, true)), E);
     const r = app.sim.res[trip[0]];
