@@ -75,6 +75,7 @@ const plan = () => app.plans[app.mode];
 
 function save() {
   try { localStorage.setItem('pathdrawer.v1', JSON.stringify({ hv: 2, mode: app.mode, plans: app.plans, cfg: app.cfg })); } catch (e) {}
+  Store.queue();
 }
 function mergeCfg(c) {
   if (!c) return;
@@ -1332,20 +1333,20 @@ function renderSide() {
   h += `<div class="row"><label>Turn speed</label><input type="number" step="10" data-cfg="motion.w" value="${M.w}"><span class="muted">°/s</span></div>`;
   h += `<div class="row"><label>Turn accel</label><input type="number" step="50" data-cfg="motion.wa" value="${M.wa}"><span class="muted">°/s²</span></div>`;
   h += `</details></div>`;
-  const cloud = Cloud.on(), lib = libEntries().slice().sort((a, b) => b.updated - a.updated);
-  h += `<div class="card"><h3>Saved paths <span class="muted">${cloud ? '☁ ' + esc((Auth.user.email || 'cloud').split('@')[0]) : 'this browser'} · ${lib.length}</span></h3>`;
+  const cloud = Cloud.on();
+  h += `<div class="card"><h3>This path <span class="muted saveState">${saveStateText()}</span></h3>`;
   if (cloud && Cloud.err) h += `<div class="msg err">${esc(Cloud.err)}</div>`;
-  else if (cloud && !Cloud.rows) h += `<div class="muted">Loading your cloud paths…</div>`;
-  if (!cloud && Auth.enabled) h += `<div class="muted" style="margin-bottom:6px"><a href="login.html">Sign in</a> to save paths to the cloud and open them on any computer.</div>`;
-  h += `<div class="row"><input type="text" id="saveName" maxlength="60" placeholder="Name this path" value="${esc(p.name || '')}" style="flex:1"><button class="btn small primary" id="saveLib">Save</button></div>`;
-  h += lib.length ? lib.map((e) => `<div class="libRow ${e.name === p.name && e.mode === app.mode ? 'cur' : ''}"><span class="badge">${e.mode}</span><span class="nm" title="${esc(e.name)}">${esc(e.name)}</span><span class="muted">${new Date(e.updated).toLocaleDateString()}</span><button class="btn small" data-libload="${e.id}">Load</button><button class="btn small" data-libren="${e.id}" title="Rename">✎</button><button class="btn small danger" data-libdel="${e.id}" title="Delete">✕</button></div>`).join('') : (cloud && !Cloud.rows ? '' : '<div class="muted">No saved paths yet. Name this one and press Save.</div>');
+  if (!cloud && Auth.enabled) h += `<div class="muted" style="margin-bottom:6px">Saving in this browser. <a href="login.html">Sign in</a> to keep your paths in your account.</div>`;
+  h += `<div class="row"><label>Name</label><input type="text" id="pathName" maxlength="60" placeholder="${esc(autoName(app.mode))}" value="${esc(p.name || '')}" style="flex:1"></div>`;
+  h += `<div class="row"><button class="btn small primary" id="myPaths">My paths</button><button class="btn small" data-newpath="${app.mode}">+ New ${app.mode} path</button></div>`;
   if (cloud && Cloud.rows) {
     const local = libLoad().filter((e) => !Cloud.rows.some((r) => r.mode === e.mode && r.name === e.name));
-    if (local.length) h += `<div class="row" style="margin-top:8px"><span class="muted" style="flex:1">${local.length} path${local.length > 1 ? 's' : ''} saved only in this browser.</span><button class="btn small" id="uploadLocal">Upload to cloud</button></div>`;
+    if (local.length) h += `<div class="row" style="margin-top:8px"><span class="muted" style="flex:1">${local.length} path${local.length > 1 ? 's' : ''} saved only in this browser.</span><button class="btn small" id="uploadLocal">Upload to account</button></div>`;
   }
   h += `<div class="row" style="margin-top:10px"><button class="btn small" id="saveJson">Export .json</button><button class="btn small" id="loadJson">Import .json</button></div></div>`;
 
   $('#side').innerHTML = h;
+  if (document.body.classList.contains('home')) renderHome();
 }
 
 const LIB_KEY = 'pathdrawer.library';
@@ -1373,6 +1374,7 @@ const Cloud = {
       Cloud.rows = data.map(fromRow);
     } catch (e) { Cloud.err = cloudErr(e); }
     renderSide();
+    Store.queue();
   },
   async put(name, mode, pl, cfg) {
     const c = await Auth.client();
@@ -1401,14 +1403,22 @@ async function uploadLocal() {
 async function deleteSaved(id) {
   const en = libEntries().find((x) => x.id === id);
   if (!en || !(await ask(`Delete the saved path "${en.name}"? This can't be undone.`, { ok: 'Delete', danger: true }))) return;
-  if (!Cloud.on()) { libStore(libLoad().filter((x) => x.id !== id)); return renderSide(); }
-  try {
-    const c = await Auth.client();
-    const { error } = await c.from(CLOUD_T).delete().eq('id', id);
-    if (error) throw error;
-    Cloud.rows = Cloud.rows.filter((r) => r.id !== id);
-    renderSide();
-  } catch (e) { toast(cloudErr(e), 'err'); }
+  if (!Cloud.on()) libStore(libLoad().filter((x) => x.id !== id));
+  else {
+    try {
+      const c = await Auth.client();
+      const { error } = await c.from(CLOUD_T).delete().eq('id', id);
+      if (error) throw error;
+      Cloud.rows = Cloud.rows.filter((r) => r.id !== id);
+    } catch (e) { return toast(cloudErr(e), 'err'); }
+  }
+  const op = app.plans[en.mode];
+  if (op && op[idKey()] === id) {
+    app.plans[en.mode] = newPlan(en.mode, op.alliance);
+    Store.last[storeKey(en.mode)] = JSON.stringify({ p: app.plans[en.mode], c: cfgSnap() });
+    if (app.mode === en.mode) { app.sel = 0; app.sim = simulate(); renderAll(); }
+  }
+  renderSide();
 }
 async function renameSaved(id) {
   const en = libEntries().find((x) => x.id === id);
@@ -1419,6 +1429,7 @@ async function renameSaved(id) {
     try {
       const c = await Auth.client();
       const { error } = await c.from(CLOUD_T).update({ name, data: { plan: { ...en.plan, name }, cfg: en.cfg } }).eq('id', id);
+      if (app.plans[en.mode] && app.plans[en.mode].cid === id) app.plans[en.mode].name = name;
       if (error) throw error;
       en.name = name;
       en.plan.name = name;
@@ -1429,42 +1440,192 @@ async function renameSaved(id) {
     le.plan.name = name;
     libStore(lib);
   }
-  if (app.plans[en.mode].name === old) { app.plans[en.mode].name = name; save(); }
+  const op = app.plans[en.mode];
+  if (op && op[idKey()] === id) { op.name = name; Store.last[storeKey(en.mode)] = JSON.stringify({ p: op, c: cfgSnap() }); save(); }
   renderSide();
 }
 
-async function saveToLibrary() {
-  const p = plan(), lib = libEntries();
-  const name = ($('#saveName').value || '').trim() || `${cap(app.mode)} path ${lib.filter((e) => e.mode === app.mode).length + 1}`;
-  const hit = lib.find((e) => e.name === name && e.mode === app.mode);
-  if (hit && p.name !== name && !(await ask(`Replace the saved ${app.mode} path "${name}"?`, { ok: 'Replace' }))) return;
-  p.name = name;
-  if (Cloud.on()) {
-    try {
-      await Cloud.put(name, app.mode, JSON.parse(JSON.stringify(p)), JSON.parse(JSON.stringify(app.cfg.motion)));
-      save();
-      renderSide();
-      toast(`Saved "${name}" to the cloud.`, 'ok');
-    } catch (e) { toast(cloudErr(e), 'err'); }
-    return;
-  }
-  const entry = { id: hit ? hit.id : Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, mode: app.mode, plan: JSON.parse(JSON.stringify(p)), cfg: JSON.parse(JSON.stringify(app.cfg.motion)), updated: Date.now() };
-  if (libStore(hit ? lib.map((e) => (e.id === hit.id ? entry : e)) : lib.concat(entry))) { save(); renderSide(); toast(`Saved "${name}".`, 'ok'); }
+const SEL = 'id,name,mode,data,updated_at';
+const userName = () => ((Auth.user && Auth.user.email) || '').split('@')[0];
+const cfgSnap = () => JSON.parse(JSON.stringify({ robot: app.cfg.robot, motion: app.cfg.motion }));
+const idKey = () => (Cloud.on() ? 'cid' : 'lid');
+const storeKey = (m) => `${Cloud.on() ? Auth.user.id : 'local'}:${m}`;
+const bumpName = (n) => { const m = n.match(/^(.*?)(?: (\d+))?$/); return `${m[1]} ${m[2] ? +m[2] + 1 : 2}`.slice(0, 60); };
+function autoName(mode) {
+  const names = new Set(libEntries().filter((e) => e.mode === mode).map((e) => e.name));
+  let n = 1;
+  while (names.has(`${cap(mode)} path ${n}`)) n++;
+  return `${cap(mode)} path ${n}`;
 }
-async function loadFromLibrary(id) {
+function saveStateText() {
+  return { saving: 'Saving…', saved: Cloud.on() ? '☁ Saved' : 'Saved in this browser', error: 'Not saved' }[Store.state] || '';
+}
+const Store = {
+  state: '',
+  timer: null,
+  busy: null,
+  last: {},
+  queue() { clearTimeout(Store.timer); Store.timer = setTimeout(() => Store.flush(), 1000); },
+  set(st, msg) {
+    Store.state = st;
+    document.querySelectorAll('.saveState').forEach((el) => { el.textContent = saveStateText(); el.title = msg || ''; });
+  },
+  async flush() {
+    clearTimeout(Store.timer);
+    while (Store.busy) await Store.busy;
+    Store.busy = Store.run().finally(() => { Store.busy = null; });
+    return Store.busy;
+  },
+  async run() {
+    for (const m of ['match', 'skills']) {
+      const p = app.plans[m], k = idKey();
+      if (!p || (!p[k] && p.steps.length < 2 && !p.keep)) continue;
+      if (Cloud.on() && !Cloud.rows) continue;
+      const key = storeKey(m);
+      if (Store.last[key] === JSON.stringify({ p, c: cfgSnap() })) continue;
+      Store.set('saving');
+      try {
+        const named = p.name;
+        if (!p.name) p.name = autoName(m);
+        if (Cloud.on()) await Cloud.save(p, m);
+        else localSave(p, m);
+        Store.last[key] = JSON.stringify({ p, c: cfgSnap() });
+        try { localStorage.setItem('pathdrawer.v1', JSON.stringify({ hv: 2, mode: app.mode, plans: app.plans, cfg: app.cfg })); } catch (e) {}
+        Store.set('saved');
+        if (named !== p.name && m === app.mode) { const el = $('#pathName'); if (el && document.activeElement !== el) el.value = p.name; }
+      } catch (e) { Store.set('error', cloudErr(e)); }
+    }
+  },
+};
+Cloud.keep = (row) => { Cloud.rows = (Cloud.rows || []).filter((r) => r.id !== row.id).concat(row); return row; };
+Cloud.save = async (p, mode) => {
+  const c = await Auth.client(), now = new Date().toISOString();
+  const data = () => ({ plan: JSON.parse(JSON.stringify(p)), cfg: cfgSnap() });
+  if (!p.cid) { const hit = (Cloud.rows || []).find((r) => r.mode === mode && r.name === p.name); if (hit) p.cid = hit.id; }
+  for (let k = 0; k < 20; k++) {
+    const q = p.cid
+      ? c.from(CLOUD_T).update({ name: p.name, data: data(), updated_at: now }).eq('id', p.cid).select(SEL)
+      : c.from(CLOUD_T).insert({ user_id: Auth.user.id, name: p.name, mode, data: data(), updated_at: now }).select(SEL);
+    const { data: rows, error } = await q;
+    if (error) {
+      if (!/duplicate|23505/i.test(error.message || error.code || '')) throw error;
+      p.name = bumpName(p.name);
+      continue;
+    }
+    if (!rows.length) { p.cid = null; continue; }
+    p.cid = rows[0].id;
+    return Cloud.keep(fromRow(rows[0]));
+  }
+  throw new Error('Could not find a free name for this path.');
+};
+function localSave(p, mode) {
+  const lib = libLoad();
+  if (!p.lid) { const hit = lib.find((e) => e.mode === mode && e.name === p.name); p.lid = hit ? hit.id : Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  while (lib.some((e) => e.id !== p.lid && e.mode === mode && e.name === p.name)) p.name = bumpName(p.name);
+  const entry = { id: p.lid, name: p.name, mode, plan: JSON.parse(JSON.stringify(p)), cfg: cfgSnap(), updated: Date.now() };
+  if (!libStore(lib.some((e) => e.id === p.lid) ? lib.map((e) => (e.id === p.lid ? entry : e)) : lib.concat(entry))) throw new Error("Browser storage is full or blocked.");
+}
+function renamePath(v) {
+  const name = v.trim().slice(0, 60);
+  if (!name || name === plan().name) return;
+  plan().name = name;
+  plan().keep = true;
+  save();
+}
+async function openPath(id) {
+  await Store.flush();
   const e = libEntries().find((x) => x.id === id);
   if (!e) return;
-  const cur = app.plans[e.mode];
-  if (cur && cur.steps.length > 1 && cur.name !== e.name && !(await ask(`Replace the ${e.mode} path you're working on with "${e.name}"? Save it first if you want to keep it.`, { ok: 'Replace' }))) return;
   stopPlay();
   app.mode = e.mode;
   record();
-  app.plans[e.mode] = JSON.parse(JSON.stringify(e.plan));
-  app.sel = app.plans[e.mode].steps.length - 1;
+  const pl = JSON.parse(JSON.stringify(e.plan));
+  pl.name = e.name;
+  pl[idKey()] = e.id;
+  app.plans[e.mode] = pl;
+  if (e.cfg) mergeCfg(e.cfg.robot || e.cfg.motion ? e.cfg : { motion: e.cfg });
+  Store.last[storeKey(e.mode)] = JSON.stringify({ p: pl, c: cfgSnap() });
+  app.sel = pl.steps.length - 1;
   app.view = 'edit';
+  if (location.hash) history.pushState('', '', location.pathname + location.search);
+  route();
   resimulate();
-  toast(`Loaded "${e.name}".`, 'ok');
 }
+async function newPath(mode) {
+  await Store.flush();
+  stopPlay();
+  app.mode = mode;
+  record();
+  const al = app.plans[mode] ? app.plans[mode].alliance : 'red';
+  const pl = newPlan(mode, al);
+  pl.name = autoName(mode);
+  pl.keep = true;
+  app.plans[mode] = pl;
+  app.sel = 0;
+  app.view = 'edit';
+  if (location.hash) history.pushState('', '', location.pathname + location.search);
+  route();
+  resimulate();
+  Store.flush();
+  toast(`Started "${pl.name}" — it saves as you go.`, 'ok');
+}
+
+const ago = (t) => {
+  const d = (Date.now() - t) / 1000;
+  if (d < 60) return 'just now';
+  if (d < 3600) return `${Math.floor(d / 60)} min ago`;
+  if (d < 86400) return `${Math.floor(d / 3600)} h ago`;
+  return new Date(t).toLocaleDateString();
+};
+function drawThumb(cvs, e) {
+  const c = cvs.getContext('2d'), S = cvs.width / VSIZE, X = (v) => (v - VMIN) * S;
+  c.fillStyle = '#1e222b';
+  c.fillRect(0, 0, cvs.width, cvs.height);
+  if (img.complete && img.naturalWidth) c.drawImage(img, 0, 0, cvs.width, cvs.height);
+  c.fillStyle = 'rgba(15,17,21,.35)';
+  c.fillRect(0, 0, cvs.width, cvs.height);
+  const steps = (e.plan && e.plan.steps) || [];
+  c.lineWidth = 2.5;
+  c.lineJoin = c.lineCap = 'round';
+  c.strokeStyle = '#3fb6ff';
+  c.beginPath();
+  for (const st of steps) {
+    if (!st.pts || !st.pts.length) continue;
+    st.pts.forEach(([x, y], i) => (i ? c.lineTo(X(x), X(y)) : c.moveTo(X(x), X(y))));
+  }
+  c.stroke();
+  const s0 = e.plan && e.plan.start;
+  if (s0) { c.fillStyle = '#f8d90f'; c.beginPath(); c.arc(X(s0.x), X(s0.y), 4, 0, Math.PI * 2); c.fill(); }
+}
+function renderHome() {
+  const cloud = Cloud.on(), list = libEntries().slice().sort((a, b) => b.updated - a.updated);
+  const open = (e) => app.plans[e.mode] && app.plans[e.mode][idKey()] === e.id;
+  let h = `<div class="homeIn"><div class="homeHead"><div><h1>${cloud ? `${esc(userName())}'s paths` : 'Your paths'}</h1>`;
+  h += `<div class="muted">${cloud ? 'Saved to your account. Every change saves automatically.' : `Saved in this browser only. ${Auth.enabled ? '<a href="login.html">Sign in</a> to keep them in your account.' : ''}`}</div></div>`;
+  h += `<div class="row"><button class="btn primary" data-newpath="match">+ New match path</button><button class="btn primary" data-newpath="skills">+ New skills path</button><button class="btn" id="homeBack">Back to editor</button></div></div>`;
+  if (cloud && Cloud.err) h += `<div class="msg err">${esc(Cloud.err)}</div>`;
+  else if (cloud && !Cloud.rows) h += `<div class="muted">Loading your paths…</div>`;
+  else if (!list.length) h += `<div class="homeEmpty">No paths yet. Press <b>+ New match path</b> or <b>+ New skills path</b> to start one.</div>`;
+  h += `<div class="pgrid">${list.map((e) => `<div class="pcard ${open(e) ? 'cur' : ''}" data-open="${e.id}" title="Open"><canvas width="240" height="240" data-thumb="${e.id}"></canvas><div class="pmeta"><div class="pn" title="${esc(e.name)}">${esc(e.name)}</div><div class="muted"><span class="badge">${e.mode}</span> ${((n) => `${n} move${n === 1 ? '' : 's'}`)(Math.max(0, ((e.plan && e.plan.steps) || []).length - 1))} · ${ago(e.updated)}${open(e) ? ' · open' : ''}</div></div><div class="pact"><button class="btn small" data-libren="${e.id}">Rename</button><button class="btn small danger" data-libdel="${e.id}">Delete</button></div></div>`).join('')}</div></div>`;
+  $('#home').innerHTML = h;
+  $('#home').querySelectorAll('canvas[data-thumb]').forEach((cvs) => drawThumb(cvs, list.find((e) => e.id === cvs.dataset.thumb)));
+}
+function route() {
+  const on = location.hash === '#paths';
+  document.body.classList.toggle('home', on);
+  $('#home').hidden = !on;
+  if (on) { stopPlay(); Store.flush(); renderHome(); } else fitCanvas();
+}
+window.addEventListener('hashchange', route);
+$('#home').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-newpath],[data-libren],[data-libdel],[data-open],#homeBack');
+  if (!t) return;
+  if (t.dataset.newpath) return newPath(t.dataset.newpath);
+  if (t.dataset.libren) return renameSaved(t.dataset.libren);
+  if (t.dataset.libdel) return deleteSaved(t.dataset.libdel);
+  if (t.id === 'homeBack') { history.pushState('', '', location.pathname + location.search); return route(); }
+  if (t.dataset.open) return openPath(t.dataset.open);
+});
 
 function renderAll() {
   document.querySelectorAll('#modeTabs button').forEach((b) => b.classList.toggle('on', b.dataset.mode === app.mode));
@@ -2091,7 +2252,7 @@ cv.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 $('#side').addEventListener('click', (e) => {
-  const t = e.target.closest('[data-i],[data-rev],[data-c],[data-unpick],[data-pick],[data-flip],[data-flipat],[data-drop],[data-fit],[data-arcdir],[data-arcface],[data-unmove],[data-align],[data-libload],[data-libdel],[data-libren],button');
+  const t = e.target.closest('[data-i],[data-rev],[data-c],[data-unpick],[data-pick],[data-flip],[data-flipat],[data-drop],[data-fit],[data-arcdir],[data-arcface],[data-unmove],[data-align],[data-newpath],[data-libdel],[data-libren],button');
   if (!t) return;
   const p = plan(), step = p.steps[app.sel];
   if (t.dataset.i != null) {
@@ -2128,7 +2289,7 @@ $('#side').addEventListener('click', (e) => {
     });
   }
   if (t.dataset.unmove) return edit(() => { delete step.moves[t.dataset.unmove]; });
-  if (t.dataset.libload) return loadFromLibrary(t.dataset.libload);
+  if (t.dataset.newpath) return newPath(t.dataset.newpath);
   if (t.dataset.libdel) return deleteSaved(t.dataset.libdel);
   if (t.dataset.libren) return renameSaved(t.dataset.libren);
   if (t.dataset.align) return edit(() => { ensureShape(step); step.shape.goal = t.dataset.align; step.shape.loader = null; step.reverse = endAt(app.sel) !== 'front'; });
@@ -2168,7 +2329,7 @@ $('#side').addEventListener('click', (e) => {
     case 'traceBtn': return traceMoves(selIdx().length ? selIdx() : [plan().steps.length - 1], true);
     case 'mDel': return deleteSteps(selIdx());
     case 'mNone': app.multi = new Set(); return renderSide();
-    case 'saveLib': return saveToLibrary();
+    case 'myPaths': location.hash = '#paths'; return;
     case 'uploadLocal': return uploadLocal();
     case 'bezEdit': return edit(() => { makeBez(step, app.sim.res[app.sel].prof.P); });
     case 'bezReset': return edit(() => { clearBez(step); });
@@ -2189,6 +2350,7 @@ $('#side').addEventListener('click', (e) => {
 
 $('#side').addEventListener('change', (e) => {
   const t = e.target, p = plan(), step = p.steps[app.sel];
+  if (t.id === 'pathName') return renamePath(t.value);
   if (t.id === 'delay') return edit(() => { step.delay = Math.max(0, Math.round(+t.value || 0)); });
   if (t.id === 'noScore') return edit(() => { step.noScore = t.checked; });
   if (t.id === 'push') return edit(() => { step.push = t.checked; });
@@ -2589,10 +2751,15 @@ function renderAcct() {
   const el = $('#acct');
   if (!window.Auth || !Auth.enabled) { el.innerHTML = ''; return; }
   el.innerHTML = Auth.user
-    ? `<span class="muted" title="${esc(Auth.user.email || '')}">☁ ${esc((Auth.user.email || '').split('@')[0])}</span> <button class="btn small" id="signOut">Sign out</button>`
-    : `<a class="btn small" href="login.html">Sign in</a>`;
+    ? `<span class="muted saveState">${saveStateText()}</span><button class="btn small acctName" id="acctHome" title="Your paths">☁ ${esc(userName())}</button><button class="btn small" id="signOut">Sign out</button>`
+    : `<span class="muted saveState">${saveStateText()}</span><button class="btn small" id="acctHome">My paths</button><a class="btn small" href="login.html">Sign in</a>`;
 }
-$('#acct').addEventListener('click', (e) => { if (e.target.id === 'signOut') Auth.signOut(); });
+$('#acct').addEventListener('click', (e) => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  if (t.id === 'signOut') Auth.signOut();
+  if (t.id === 'acctHome') location.hash = '#paths';
+});
 window.addEventListener('auth:change', () => { renderAcct(); Cloud.refresh(); });
 
 load();
@@ -2601,6 +2768,7 @@ app.sim = simulate();
 renderAll();
 renderAcct();
 if (Cloud.on()) Cloud.refresh();
+route();
 fitCanvas();
 window.addEventListener('resize', fitCanvas);
 new ResizeObserver(fitCanvas).observe($('#canvasWrap'));

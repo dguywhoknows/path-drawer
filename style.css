@@ -173,3 +173,26 @@ body.authPage { overflow: auto; }
 .dlgWrap { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: grid; place-items: center; z-index: 50; }
 .dlg { width: min(360px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
 .dlg input { background: #12151b; border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; }
+
+/* ---------- My paths home ---------- */
+#home { flex: 1; overflow: auto; }
+body.home main { display: none; }
+body.home #topbar > :not(.brand):not(.spacer):not(#acct) { display: none; }
+.saveState { font-size: 12px; }
+#home a, #side a { color: var(--accent); }
+.acctName { font-weight: 700; }
+.homeIn { max-width: 1180px; margin: 0 auto; padding: 28px 20px 40px; }
+.homeHead { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+.homeHead h1 { margin: 0 0 4px; font-size: 26px; font-weight: 800; }
+.homeHead .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.homeEmpty { padding: 40px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 12px; }
+.pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+.pcard { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; cursor: pointer; display: flex; flex-direction: column; transition: border-color .15s, transform .15s; }
+.pcard:hover { border-color: var(--accent); transform: translateY(-2px); }
+.pcard.cur { border-color: #2f6f99; }
+.pcard canvas { width: 100%; aspect-ratio: 1; display: block; background: var(--panel2); }
+.pmeta { padding: 10px 12px 4px; }
+.pn { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pmeta .badge { margin-left: 0; margin-right: 4px; }
+.pact { display: flex; gap: 6px; padding: 6px 12px 12px; }
+@media (max-width: 600px) { .homeIn { padding: 18px 16px 30px; } .pgrid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } }
