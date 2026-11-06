@@ -147,6 +147,7 @@ function buildField(mode, alliance) {
       pool: new Set(pool.map((p) => p.id)),
       stacks,
       toggles: { top: 'yellow', left: 'yellow', right: 'yellow', bottom: 'yellow' },
+      orient: {},
     },
   };
 }
@@ -154,7 +155,7 @@ function buildField(mode, alliance) {
 function cloneState(s) {
   const stacks = {};
   for (const k in s.stacks) stacks[k] = s.stacks[k].slice();
-  return { loose: new Set(s.loose), pos: { ...s.pos }, held: { ...s.held }, pool: new Set(s.pool), stacks, toggles: { ...s.toggles } };
+  return { loose: new Set(s.loose), pos: { ...s.pos }, held: { ...s.held }, pool: new Set(s.pool), stacks, toggles: { ...s.toggles }, orient: { ...s.orient } };
 }
 
 function labelOf(d) {
@@ -204,6 +205,8 @@ function distSegToRobot(a, b, pose) {
   return m;
 }
 const backOnly = () => app.cfg.robot.scoring === 'backBack';
+const scoreBack = () => app.cfg.robot.scoring !== 'frontFront';
+const sameEnd = () => app.cfg.robot.scoring !== 'frontBack';
 const loaderEnd = ([lx, ly]) => [lx, ly + app.cfg.robot.l / 2 + 0.4];
 const atLoader = (pose) => RED_LOADERS.find((ld) => { const e = loaderEnd(ld); return Math.hypot(pose.x - e[0], pose.y - e[1]) < 6; }) || null;
 const loaderZone = (x, y) => RED_LOADERS.find(([lx, ly]) => Math.abs(x - lx) <= 9 && y - ly <= app.cfg.robot.l / 2 + 8) || null;
@@ -371,7 +374,7 @@ function tryPlace(st, goal, step, p, F) {
   const placed = [];
   for (const k of order) {
     const id = st.held[k];
-    stack.push(orientDef(F.defs[id], p.orient));
+    stack.push(orientDef(F.defs[id], st.orient));
     st.held[k] = null;
     placed.push(k);
   }
@@ -381,7 +384,7 @@ function tryPlace(st, goal, step, p, F) {
 function doActions(st, step, r, p, F) {
   const pose = r.pose;
   let best = null, bd = 1e9;
-  const bx = pose.x - Math.cos(pose.th) * app.cfg.robot.l / 2, by = pose.y - Math.sin(pose.th) * app.cfg.robot.l / 2;
+  const so = (scoreBack() ? -1 : 1) * app.cfg.robot.l / 2, bx = pose.x + Math.cos(pose.th) * so, by = pose.y + Math.sin(pose.th) * so;
   for (const g of GOALS) {
     const dc = Math.hypot(g.x - bx, g.y - by);
     if (dc <= 3.5 && dc < bd) { bd = dc; best = g; }
@@ -403,6 +406,14 @@ function doActions(st, step, r, p, F) {
     }
     later.push(id);
   }
+  const flips = { ...(step.flip || {}) };
+  const doFlips = () => {
+    for (const k of ['pin', 'cup']) {
+      const id = st.held[k];
+      if (id && flips[id]) { st.orient[id] = !st.orient[id]; delete flips[id]; }
+    }
+  };
+  doFlips();
   if (best && (st.held.pin || st.held.cup)) {
     if (step.noScore) r.scoreMsg = { kind: 'info', text: `Swinging past ${best.name} — not scoring here.` };
     else r.scoreMsg = tryPlace(st, best, step, p, F);
@@ -417,6 +428,7 @@ function doActions(st, step, r, p, F) {
     (from === 'field' ? st.loose : st.pool).delete(id);
     st.held[d.kind] = id;
   }
+  doFlips();
   for (const [id, [x, y]] of Object.entries(step.moves || {})) {
     if (!st.loose.has(id)) { r.msgs.push({ kind: 'warn', text: `${labelOf(F.defs[id])} isn't on the field here — not moved.` }); continue; }
     const q = posOf(st, F, id);
@@ -660,6 +672,7 @@ function reattach(step, start) {
 
 function simulate() {
   const p = plan(), F = buildField(app.mode, p.alliance), st = F.state;
+  st.orient = { ...p.orient };
   const initial = cloneState(st);
   const res = [];
   let t = 0, pose = { x: p.start.x, y: p.start.y, th: hToTh(p.start.h) };
@@ -1004,12 +1017,12 @@ function drawScene(c, ox, oy, size, dpr, opts) {
     const d = F.defs[id];
     if (d.kind !== 'cup') continue;
     const q = posFor(id);
-    drawCup(c, q.x, q.y, orientDef(d, p.orient).top, 1, hover === id);
+    drawCup(c, q.x, q.y, orientDef(d, st.orient || p.orient).top, 1, hover === id);
   }
   for (const id of loose) {
     const d = F.defs[id];
     if (d.kind !== 'pin') continue;
-    const q = posFor(id), o = orientDef(d, p.orient);
+    const q = posFor(id), o = orientDef(d, st.orient || p.orient);
     if (q.lying != null) drawPinLying(c, q.x, q.y, q.lying, d.top, d.bottom, hover === id);
     else drawPinStanding(c, q.x, q.y, o.top, o.bottom, 1, hover === id);
   }
@@ -1033,7 +1046,7 @@ function drawScene(c, ox, oy, size, dpr, opts) {
     c.restore();
   }
   if (ghost) drawRobot(c, ghost, {}, F.defs, p.orient, p.alliance, true);
-  drawRobot(c, pose, st.held, F.defs, p.orient, p.alliance, false);
+  drawRobot(c, pose, st.held, F.defs, st.orient || p.orient, p.alliance, false);
   for (const g of GOALS) drawStackBadge(c, g, st.stacks[g.id]);
   if (opts.rings) {
     const cn = app.cfg.ui.corner, R = cn.includes('r'), B = cn.includes('b');
@@ -1243,6 +1256,7 @@ function renderSide() {
       h += `<div class="row"><label><input type="checkbox" id="noScore" ${step.noScore ? 'checked' : ''}> Don't score (swing)</label></div>`;
       if (!step.noScore && prevSnap.held.pin && prevSnap.held.cup)
         h += `<div class="row"><label><input type="checkbox" id="scPin" ${step.scorePin !== false ? 'checked' : ''}> Score pin</label><label><input type="checkbox" id="scCup" ${step.scoreCup !== false ? 'checked' : ''}> Score cup</label></div>`;
+      if (!step.noScore) h += `<div class="row">${['pin', 'cup'].filter((k) => prevSnap.held[k]).map((k) => `<label><input type="checkbox" data-flipat="${prevSnap.held[k]}" ${(step.flip || {})[prevSnap.held[k]] ? 'checked' : ''}> Flip ${k} as it's scored</label>`).join('')}</div>`;
     }
   }
   if (r.scoreMsg) h += `<div class="msg ${r.scoreMsg.kind}">${r.scoreMsg.text}</div>`;
@@ -1258,7 +1272,7 @@ function renderSide() {
 
   const picks = step.pickups || [];
   h += `<div class="row" style="margin-top:10px"><label>Picked up</label></div><div class="chips">`;
-  h += picks.length ? picks.map((id) => `<span class="chip">${chipFor(F.defs[id], p.orient)}<button data-unpick="${id}">✕</button></span>`).join('') : '<span class="muted">Click pins/cups on the field to pick them up here.</span>';
+  h += picks.length ? picks.map((id) => `<span class="chip">${chipFor(F.defs[id], r.snap.orient)}<button data-flipat="${id}" class="${(step.flip || {})[id] ? 'on' : ''}" title="Flip it as it's picked up">⇅</button><button data-unpick="${id}">✕</button></span>`).join('') : '<span class="muted">Click pins/cups on the field to pick them up here.</span>';
   h += `</div>`;
   const moved = Object.keys(step.moves || {});
   h += `<div class="row"><label>Moved</label></div><div class="chips">`;
@@ -1271,8 +1285,8 @@ function renderSide() {
   h += `</div>`;
 
   const held = r.snap.held;
-  const pinD = held.pin ? orientDef(F.defs[held.pin], p.orient) : null;
-  const cupD = held.cup ? orientDef(F.defs[held.cup], p.orient) : null;
+  const pinD = held.pin ? orientDef(F.defs[held.pin], r.snap.orient) : null;
+  const cupD = held.cup ? orientDef(F.defs[held.cup], r.snap.orient) : null;
   h += `<div class="card"><h3>In possession after this step</h3><div class="held">`;
   if (pinD) h += `<div class="item"><div>${labelOf(F.defs[held.pin])}</div><div class="asm">${asmSvg(pinD, null, ['pin'])}</div><div class="muted">top ${pinD.top} · bottom ${pinD.bottom}</div><div class="row" style="justify-content:center"><button class="btn small" data-flip="${held.pin}">Flip</button><button class="btn small" data-drop="pin">Drop</button></div></div>`;
   else h += `<div class="item empty">No pin</div>`;
@@ -1285,7 +1299,7 @@ function renderSide() {
     if (fit !== 'auto') h += `<div class="asm">${asmSvg(pinD, cupD, fit === 'pinBelow' ? ['pin', 'cup'] : ['cup', 'pin'])}</div>`;
     else h += `<div class="muted">Auto puts whichever piece the goal's stack needs next on the bottom.</div>`;
   }
-  h += `<div class="muted" style="margin-top:6px">Orientation is how the piece will sit when it gets scored. Drive to a goal to score automatically.</div></div>`;
+  h += `<div class="muted" style="margin-top:6px">Flip turns a piece over at this step — on the step it's picked up, or tick "Flip … as it's scored" on the step that scores it. Drive to a goal to score automatically.</div></div>`;
 
   if (app.mode === 'skills') {
     const pool = [...r.snap.pool];
@@ -1681,7 +1695,7 @@ function planClick(x, y, e) {
   const g = hitGoal(x, y) || (atLoader(er.pose) && GOALS.find((q) => Math.hypot(x - q.x, y - q.y) <= RING_R + 1.8));
   if (g) return goalMove(er.pose, g, (app.cfg.ui.clickDraw === 'curve') !== !!(e.ctrlKey || e.metaKey));
   const ld = RED_LOADERS.find(([lx, ly]) => Math.abs(x - lx) <= 6 && y - ly <= 8);
-  if (ld) return loaderAlign(er.pose, ld);
+  if (ld) return loaderAlign(er.pose, ld, (app.cfg.ui.clickDraw === 'curve') !== !!(e.ctrlKey || e.metaKey));
   const rg = hitRing(x, y);
   if (rg) return arcTo(er.pose, rg, [x, y]);
   const T = snapPoint(E, [x, y], e);
@@ -1702,7 +1716,7 @@ function simpleCurve(pose, T) {
   return { kind: 'segs', segs: [shapedSeg(pose, T, reverse, { smoothStart: true })] };
 }
 
-function loaderAlign(pose, ld) {
+function loaderAlign(pose, ld, curve) {
   const back = backOnly(), end = loaderEnd(ld), stage = [ld[0], end[1] + 8], E = [pose.x, pose.y];
   if (Math.hypot(pose.x - end[0], pose.y - end[1]) < 0.5) {
     if (Math.abs(wrap(pose.th - (back ? Math.PI / 2 : -Math.PI / 2))) < 0.2) return { kind: 'none', msg: 'Already lined up with that loader.' };
@@ -1711,12 +1725,12 @@ function loaderAlign(pose, ld) {
   if (Math.hypot(pose.x - stage[0], pose.y - stage[1]) < 2 || (Math.abs(pose.x - ld[0]) < 1 && pose.y > end[1])) {
     return { kind: 'segs', segs: [{ pts: [E, end], curve: false, reverse: back }] };
   }
+  if (!curve && sameEnd() && pose.y > end[1] + 1) {
+    const C = [ld[0], pose.y], rev = Math.abs(wrap(Math.atan2(0, C[0] - E[0]) - pose.th)) > Math.PI / 2;
+    return { kind: 'segs', segs: [{ pts: [E, C], curve: false, reverse: rev }, { pts: [C, end], curve: false, reverse: back }] };
+  }
   const travel = Math.atan2(stage[1] - pose.y, stage[0] - pose.x);
   if (back) {
-    if (pose.y > end[1] + 1) {
-      const C = [ld[0], pose.y], rev = Math.abs(wrap(Math.atan2(0, C[0] - E[0]) - pose.th)) > Math.PI / 2;
-      return { kind: 'segs', segs: [{ pts: [E, C], curve: false, reverse: rev }, { pts: [C, end], curve: false, reverse: true }] };
-    }
     const rev = Math.abs(wrap(travel - pose.th)) > Math.PI / 2;
     return { kind: 'segs', segs: [{ pts: [E, stage], curve: false, reverse: rev }, { pts: [stage, end], curve: false, reverse: true }] };
   }
@@ -1725,14 +1739,14 @@ function loaderAlign(pose, ld) {
 }
 
 function goalMove(pose, g, curve) {
-  const L = app.cfg.robot.l, E = [pose.x, pose.y], d = Math.hypot(g.x - E[0], g.y - E[1]);
+  const L = app.cfg.robot.l, E = [pose.x, pose.y], d = Math.hypot(g.x - E[0], g.y - E[1]), sb = scoreBack(), pt = sb ? 'back' : 'front';
   if (d < L / 2 + 0.5) return { kind: 'none', msg: "Too close to drive straight there — move away from it first." };
   const ld = atLoader(pose);
-  if (ld && backOnly() && Math.abs(g.x - E[0]) > L / 2 + 0.5 && g.y > E[1] + 0.5) {
+  if (ld && sameEnd() && !curve && Math.abs(g.x - E[0]) > L / 2 + 0.5 && g.y > E[1] + 0.5) {
     const C = [E[0], g.y], rev = Math.abs(wrap(Math.PI / 2 - pose.th)) > Math.PI / 2;
-    return { kind: 'segs', segs: [{ pts: [E, C], curve: false, reverse: rev }, { pts: [C, [g.x - Math.sign(g.x - E[0]) * L / 2, g.y]], curve: false, reverse: true }] };
+    return { kind: 'segs', segs: [{ pts: [E, C], curve: false, reverse: rev }, { pts: [C, [g.x - Math.sign(g.x - E[0]) * L / 2, g.y]], curve: false, reverse: sb }] };
   }
-  const trip = ld && !backOnly() && lastTrip(g, ld);
+  const trip = ld && lastTrip(g, ld);
   if (trip) {
     const segs = chainSegs(trip.slice().reverse().map((i) => moveData(i, true)), E);
     const r = app.sim.res[trip[0]];
@@ -1744,10 +1758,10 @@ function goalMove(pose, g, curve) {
   }
   if (ld) {
     const stage = [ld[0], loaderEnd(ld)[1] + 8];
-    if (backOnly()) {
-      const leg2 = driveTo(stage, [g.x, g.y], 'back');
+    if (sameEnd()) {
+      const leg2 = driveTo(stage, [g.x, g.y], pt);
       if (leg2.kind !== 'segs') return leg2;
-      return { kind: 'segs', segs: [{ pts: [E, stage], curve: false }, ...leg2.segs] };
+      return { kind: 'segs', segs: [{ pts: [E, stage], curve: false, reverse: Math.abs(wrap(Math.PI / 2 - pose.th)) > Math.PI / 2 }, ...leg2.segs] };
     }
     const dg = Math.hypot(stage[0] - g.x, stage[1] - g.y);
     if (dg > L / 2 + 2) {
@@ -1763,10 +1777,10 @@ function goalMove(pose, g, curve) {
   if (curve) {
     const T = [g.x + (E[0] - g.x) / d * RING_R, g.y + (E[1] - g.y) / d * RING_R];
     const travel = Math.atan2(T[1] - E[1], T[0] - E[0]);
-    const smooth = Math.abs(wrap(travel + Math.PI - pose.th)) < Math.PI / 2;
-    return { kind: 'segs', segs: [shapedSeg(pose, T, true, { goal: g.id, smoothStart: smooth })] };
+    const smooth = Math.abs(wrap(travel + (sb ? Math.PI : 0) - pose.th)) < Math.PI / 2;
+    return { kind: 'segs', segs: [shapedSeg(pose, T, sb, { goal: g.id, smoothStart: smooth })] };
   }
-  return driveTo(E, [g.x, g.y], 'back');
+  return driveTo(E, [g.x, g.y], pt);
 }
 
 function previewOf(act) {
@@ -1922,7 +1936,7 @@ function buildFreehand(d) {
   raw = raw.map(([a, b]) => [Math.round(a * 100) / 100, Math.round(b * 100) / 100]);
   const lead = raw.find((q) => Math.hypot(q[0] - from[0], q[1] - from[1]) > 3) || raw[raw.length - 1];
   const travel0 = Math.atan2(lead[1] - from[1], lead[0] - from[0]);
-  const reverse = d.goal ? true : d.loader ? backOnly() : Math.abs(wrap(travel0 - pose.th)) > Math.PI / 2;
+  const reverse = d.goal ? scoreBack() : d.loader ? backOnly() : Math.abs(wrap(travel0 - pose.th)) > Math.PI / 2;
   const smoothStart = Math.abs(wrap(travel0 + (reverse ? Math.PI : 0) - pose.th)) < Math.PI / 3;
   return [{ raw, pts: raw.slice(), curve: true, reverse, shape: { polish: 0.35, endH: null, endTol: 0, smoothStart, goal: d.goal || null, loader: d.loader || null } }];
 }
@@ -2049,7 +2063,7 @@ cv.addEventListener('pointerup', (e) => {
     const segs = buildFreehand(d);
     if (!segs) return;
     runAction({ kind: 'segs', segs });
-    if (d.goal) toast(`Aligned to ${GOALS.find((g) => g.id === d.goal).name} — backing in so the back scores.`, 'ok');
+    if (d.goal) toast(`Aligned to ${GOALS.find((g) => g.id === d.goal).name} — ${scoreBack() ? 'backing in so the back scores' : 'driving in so the front scores'}.`, 'ok');
     if (d.loader) toast(`Lined up with the loader — ${backOnly() ? 'back' : 'front'} facing it.`, 'ok');
   }
 });
@@ -2062,7 +2076,7 @@ cv.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 $('#side').addEventListener('click', (e) => {
-  const t = e.target.closest('[data-i],[data-rev],[data-c],[data-unpick],[data-pick],[data-flip],[data-drop],[data-fit],[data-arcdir],[data-arcface],[data-unmove],[data-align],[data-libload],[data-libdel],[data-libren],button');
+  const t = e.target.closest('[data-i],[data-rev],[data-c],[data-unpick],[data-pick],[data-flip],[data-flipat],[data-drop],[data-fit],[data-arcdir],[data-arcface],[data-unmove],[data-align],[data-libload],[data-libdel],[data-libren],button');
   if (!t) return;
   const p = plan(), step = p.steps[app.sel];
   if (t.dataset.i != null) {
@@ -2102,7 +2116,7 @@ $('#side').addEventListener('click', (e) => {
   if (t.dataset.libload) return loadFromLibrary(t.dataset.libload);
   if (t.dataset.libdel) return deleteSaved(t.dataset.libdel);
   if (t.dataset.libren) return renameSaved(t.dataset.libren);
-  if (t.dataset.align) return edit(() => { ensureShape(step); step.shape.goal = t.dataset.align; step.shape.loader = null; step.reverse = true; });
+  if (t.dataset.align) return edit(() => { ensureShape(step); step.shape.goal = t.dataset.align; step.shape.loader = null; step.reverse = scoreBack(); });
   if (t.dataset.alignld) return edit(() => { ensureShape(step); step.shape.loader = RED_LOADERS[+t.dataset.alignld].slice(); step.shape.goal = null; step.reverse = backOnly(); });
   if (t.dataset.c) {
     const tid = t.parentElement.dataset.tg;
@@ -2110,7 +2124,10 @@ $('#side').addEventListener('click', (e) => {
   }
   if (t.dataset.unpick) return edit(() => { step.pickups = step.pickups.filter((x) => x !== t.dataset.unpick); });
   if (t.dataset.pick) return pickObject(t.dataset.pick);
-  if (t.dataset.flip) return edit(() => { p.orient[t.dataset.flip] = !p.orient[t.dataset.flip]; });
+  if (t.dataset.flip || t.dataset.flipat) {
+    const id = t.dataset.flip || t.dataset.flipat;
+    return edit(() => { step.flip = step.flip || {}; if (step.flip[id]) delete step.flip[id]; else step.flip[id] = true; });
+  }
   if (t.dataset.drop) return edit(() => { step.drops = step.drops || []; if (!step.drops.includes(t.dataset.drop)) step.drops.push(t.dataset.drop); });
   if (t.dataset.fit) {
     const cup = app.sim.res[app.sel].snap.held.cup;
@@ -2347,7 +2364,7 @@ document.querySelectorAll('#scoreSeg button').forEach((b) => b.addEventListener(
   app.cfg.robot.scoring = b.dataset.sc;
   save();
   renderAll();
-  toast(b.dataset.sc === 'backBack' ? 'Back to back: loads go in the back, so loader ↔ goal moves become two straight lines.' : 'Front to back: loads go in the front, so loader → goal is one reverse curve.', 'ok');
+  toast({ backBack: 'Back to back: loads go in the back and score from the back.', frontFront: 'Front to front: loads go in the front and score from the front.', frontBack: 'Front to back: loads go in the front and score from the back.' }[b.dataset.sc], 'ok');
 }));
 document.querySelectorAll('#clickDraw button').forEach((b) => b.addEventListener('click', () => { app.cfg.ui.clickDraw = b.dataset.cd; save(); renderAll(); }));
 
