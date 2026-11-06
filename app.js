@@ -93,6 +93,8 @@ function load() {
     }
   } catch (e) {}
   for (const m of ['match', 'skills']) if (!app.plans[m]) app.plans[m] = newPlan(m);
+  for (const m in app.plans) if (app.plans[m].speed == null && +app.cfg.motion.global && +app.cfg.motion.global !== 1) app.plans[m].speed = +app.cfg.motion.global;
+  delete app.cfg.motion.global;
 }
 
 function buildField(mode, alliance) {
@@ -705,7 +707,7 @@ function simulate() {
         prof.ang[m] = arcHeading(a, a.a0 + a.s * a.sweep, false);
         for (let j = 1; j <= m; j++) prof.ang[j] = prof.ang[j - 1] + wrap(prof.ang[j] - prof.ang[j - 1]);
       }
-      r.speed = Math.min(3, Math.max(0.1, +step.speed || 1)) * Math.min(3, Math.max(0.1, +app.cfg.motion.global || 1));
+      r.speed = Math.min(3, Math.max(0.1, +step.speed || 1)) * Math.min(3, Math.max(0.1, +p.speed || 1));
       if (r.speed !== 1) { prof.t = prof.t.map((x) => x / r.speed); prof.total /= r.speed; }
       r.prof = prof;
       r.rev = !!step.reverse;
@@ -1208,9 +1210,9 @@ function renderSide() {
   } else {
     h += `<div class="muted" style="margin-top:4px">Shift+click / Ctrl+click moves in the list to select several.</div>`;
   }
-  const gs = +app.cfg.motion.global || 1;
+  const gs = +p.speed || 1;
   h += `<div class="row" style="margin-top:8px"><label>All moves ×</label><input type="range" id="globalR" min="0.25" max="2" step="0.05" value="${gs}" style="flex:1"><input type="number" id="global" min="0.1" max="3" step="0.05" value="${gs}" style="width:64px"></div>`;
-  h += `<div class="muted">Multiplies every move's speed (on top of each move's own Speed ×).</div></div>`;
+  h += `<div class="muted">Multiplies every move's speed in this path (on top of each move's own Speed ×).</div></div>`;
 
   h += `<div class="card"><h3>${step.type === 'start' ? 'Start' : 'Step ' + app.sel}${step.type === 'seg' ? ` <span><button class="btn small" id="copyBtn">Copy</button> <button class="btn small danger" id="delStep">Delete</button></span>` : ''}</h3>`;
   if (step.type === 'start') {
@@ -1544,6 +1546,8 @@ async function openPath(id) {
   pl[idKey()] = e.id;
   app.plans[e.mode] = pl;
   if (e.cfg) mergeCfg(e.cfg.robot || e.cfg.motion ? e.cfg : { motion: e.cfg });
+  if (pl.speed == null && +app.cfg.motion.global) pl.speed = +app.cfg.motion.global;
+  delete app.cfg.motion.global;
   Store.last[storeKey(e.mode)] = JSON.stringify({ p: pl, c: cfgSnap() });
   app.sel = pl.steps.length - 1;
   app.view = 'edit';
@@ -1799,6 +1803,26 @@ function hitObject(x, y) {
     if (dist <= 1.9 && dist < bd) { bd = dist; best = id; }
   }
   return best;
+}
+
+function onEndRobot(x, y) {
+  const s = plan().steps[app.sel], r = app.sim.res[app.sel];
+  return app.view === 'edit' && app.sel > 0 && s && s.type === 'seg' && !s.turn && r && distToRobot(x, y, r.pose) === 0;
+}
+function moveEnd(step, orig, to) {
+  const s0 = orig.pts[0], e0 = orig.pts[orig.pts.length - 1];
+  const v1 = [e0[0] - s0[0], e0[1] - s0[1]], v2 = [to[0] - s0[0], to[1] - s0[1]], l1 = Math.hypot(v1[0], v1[1]);
+  if (l1 < 0.5 || Math.hypot(v2[0], v2[1]) < 0.5) return;
+  const k = Math.hypot(v2[0], v2[1]) / l1, rot = Math.atan2(v2[1], v2[0]) - Math.atan2(v1[1], v1[0]), c = Math.cos(rot) * k, sn = Math.sin(rot) * k;
+  const f = ([x, y]) => { const dx = x - s0[0], dy = y - s0[1]; return [r2(s0[0] + dx * c - dy * sn), r2(s0[1] + dx * sn + dy * c)]; };
+  step.pts = orig.pts.map(f);
+  step.pts[0] = s0.slice();
+  step.pts[step.pts.length - 1] = to.slice();
+  if (orig.raw) { step.raw = orig.raw.map(f); step.raw[0] = s0.slice(); step.raw[step.raw.length - 1] = to.slice(); }
+  if (orig.ends) step.ends = orig.ends.map((a) => a + rot);
+  if (orig.bez) step.bez = { ...orig.bez, a: orig.bez.a.map((A, i) => ({ p: i ? f(A.p) : A.p.slice(), hi: i ? f(A.hi) : A.hi.slice(), ho: f(A.ho) })) };
+  if (orig.shape) step.shape = { ...orig.shape, goal: null, loader: null, endH: orig.shape.endH == null ? null : ((orig.shape.endH + rot * 180 / Math.PI) % 360 + 360) % 360 };
+  if (orig.arc) { delete step.arc; step.curve = true; }
 }
 
 function onStartRobot(x, y) {
@@ -2098,7 +2122,8 @@ cv.addEventListener('pointerdown', (e) => {
   const piece = hitObject(x, y);
   const from = endPoint();
   const inside = GOALS.filter((g) => Math.hypot(from[0] - g.x, from[1] - g.y) < RING_R || Math.hypot(x - g.x, y - g.y) < RING_R).map((g) => g.id);
-  drag = { kind: 'press', piece, path: !piece && !!ss && pathHit(x, y), x0: e.clientX, y0: e.clientY, raw: [[x, y]], from, inside, goal: null, loader: null, atLoader: !!(loaderZone(from[0], from[1]) || loaderZone(x, y)) };
+  const endBot = !piece && onEndRobot(x, y);
+  drag = { kind: 'press', piece, endBot, path: !piece && !endBot && !!ss && pathHit(x, y), x0: e.clientX, y0: e.clientY, raw: [[x, y]], from, inside, goal: null, loader: null, atLoader: !!(loaderZone(from[0], from[1]) || loaderZone(x, y)) };
 });
 
 
@@ -2153,9 +2178,26 @@ cv.addEventListener('pointermove', (e) => {
     return;
   }
   if (drag && drag.kind === 'press' && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 6) {
-    drag.kind = drag.piece ? 'piece' : drag.path ? 'bezPull' : 'draw';
+    drag.kind = drag.piece ? 'piece' : drag.endBot ? 'end' : drag.path ? 'bezPull' : 'draw';
     if (drag.kind === 'bezPull') startPull(drag);
+    if (drag.kind === 'end') {
+      record();
+      const st = plan().steps;
+      drag.orig = JSON.parse(JSON.stringify(st[app.sel]));
+      drag.next = st[app.sel + 1] ? JSON.parse(JSON.stringify(st[app.sel + 1])) : null;
+      const r = app.sim.res[app.sel];
+      drag.ox = x - r.pose.x;
+      drag.oy = y - r.pose.y;
+    }
     hoverPreview = null;
+  }
+  if (drag && drag.kind === 'end') {
+    const st = plan().steps, to = [Math.round((x - drag.ox) * 10) / 10, Math.round((y - drag.oy) * 10) / 10];
+    moveEnd(st[app.sel], drag.orig, to);
+    if (drag.next) { st[app.sel + 1] = JSON.parse(JSON.stringify(drag.next)); reattach(st[app.sel + 1], to); }
+    app.sim = simulate();
+    requestDraw();
+    return;
   }
   if (drag && drag.kind === 'bezPull') {
     doPull(drag, x, y);
@@ -2201,7 +2243,7 @@ cv.addEventListener('pointermove', (e) => {
       requestDraw();
       return;
     }
-    const onStart = app.sel === 0 && onStartRobot(x, y);
+    const onStart = (app.sel === 0 && onStartRobot(x, y)) || (!hitObject(x, y) && onEndRobot(x, y));
     const act = onStart ? null : planClick(x, y, e);
     const h = act && act.kind === 'pick' ? act.id : hitObject(x, y);
     app.hover = h;
@@ -2220,7 +2262,7 @@ cv.addEventListener('pointerup', (e) => {
   const d = drag;
   drag = null;
   const [x, y] = evIn(e);
-  if (d.kind === 'start' || d.kind === 'bezH' || d.kind === 'bezPull') { resimulate(); return; }
+  if (d.kind === 'start' || d.kind === 'bezH' || d.kind === 'bezPull' || d.kind === 'end') { resimulate(); return; }
   if (d.kind === 'piece') {
     app.dragPiece = null;
     const X = Math.round(Math.min(143, Math.max(1, x)) * 10) / 10, Y = Math.round(Math.min(143, Math.max(1, y)) * 10) / 10;
@@ -2367,7 +2409,7 @@ $('#side').addEventListener('change', (e) => {
   }
   if (t.id === 'global' || t.id === 'globalR') {
     record('global');
-    app.cfg.motion.global = Math.round(Math.min(3, Math.max(0.1, +t.value || 1)) * 100) / 100;
+    p.speed = Math.round(Math.min(3, Math.max(0.1, +t.value || 1)) * 100) / 100;
     return resimulate();
   }
   if (t.id === 'speed' || t.id === 'speedR') {
