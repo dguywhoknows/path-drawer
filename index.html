@@ -50,7 +50,7 @@
       <span class="muted">· Robot</span>
       <span id="robotSize"><input type="number" data-rs="w" min="4" max="24" step="0.5" title="Robot width (in)">×<input type="number" data-rs="l" min="4" max="24" step="0.5" title="Robot length (in)"><span class="muted"> in</span></span>
       <span class="muted">· Loads with</span>
-      <div class="seg" id="scoreSeg" title="Which end takes match loads, and which end scores."><button data-sc="frontBack">Front → scores back</button><button data-sc="backBack">Back → scores back</button><button data-sc="frontFront" title="Front takes loads and front scores">F → F</button></div>
+      <div class="seg" id="scoreSeg" title="Which end takes match loads."><button data-sc="frontBack">Front → scores back</button><button data-sc="backBack">Back → scores back</button></div><label class="chk" title="The robot can also score with its front. Scoring with the front turns the held pin or stack upside down."><input type="checkbox" id="f2fChk"> F → F possible</label>
     </div>
     <div id="canvasWrap"><canvas id="field"></canvas><div id="toast"></div><div id="recOverlay"></div></div>
     <div id="scrubRow">
@@ -63,6 +63,6 @@
   <aside id="side"></aside>
 </main>
 <input type="file" id="loadFile" accept=".json,application/json" hidden>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
