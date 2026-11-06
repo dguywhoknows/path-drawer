@@ -366,9 +366,8 @@ function tryPlace(st, goal, step, p, F, end) {
   let order = items;
   if (items.length === 2) {
     const fit = p.fit[st.held.cup] || 'auto';
-    order = fit === 'auto' ? ((accepts === 'pin') !== front ? ['pin', 'cup'] : ['cup', 'pin']) : fit === 'pinBelow' ? ['pin', 'cup'] : ['cup', 'pin'];
+    order = fit === 'auto' ? (accepts === 'pin' ? ['pin', 'cup'] : ['cup', 'pin']) : fit === 'pinBelow' ? ['pin', 'cup'] : ['cup', 'pin'];
   }
-  if (front) order = order.slice().reverse();
   if (order[0] !== accepts) {
     const why = !stack.length ? 'an empty goal only takes a pin' : stack[stack.length - 1].kind === 'pin' ? 'the top of this stack is a pin, so a cup has to go on next' : 'the top of this stack is a cup, so a pin has to go in next';
     return { kind: 'err', text: `This will not be scored in the goal you're currently on — ${why}.` };
@@ -383,7 +382,7 @@ function tryPlace(st, goal, step, p, F, end) {
     st.held[k] = null;
     placed.push(k);
   }
-  return { kind: 'ok', text: `Scored ${placed.join(' + ')} on ${goal.name}${front ? ' with the front — turned upside down' : ''}.`, placed };
+  return { kind: 'ok', text: `Scored ${placed.join(' + ')} on ${goal.name}${front ? ' with the front — each piece upside down' : ''}.`, placed };
 }
 
 function doActions(st, step, r, p, F) {
@@ -1311,7 +1310,7 @@ function renderSide() {
     if (fit !== 'auto') h += `<div class="asm">${asmSvg(pinD, cupD, fit === 'pinBelow' ? ['pin', 'cup'] : ['cup', 'pin'])}</div>`;
     else h += `<div class="muted">Auto puts whichever piece the goal's stack needs next on the bottom.</div>`;
   }
-  h += `<div class="muted" style="margin-top:6px">${r.scoreEnd === 'front' ? 'Shown as it would go in from the back — scoring with the front turns it all upside down. ' : ''}Flip turns a piece over at this step — on the step it's picked up, or tick "Flip … as it's scored" on the step that scores it. Drive to a goal to score automatically.</div></div>`;
+  h += `<div class="muted" style="margin-top:6px">${r.scoreEnd === 'front' ? 'Shown as it would go in from the back — scoring with the front puts each piece in upside down (the pin goes in top-first), same order. ' : ''}Flip turns a piece over at this step — on the step it's picked up, or tick "Flip … as it's scored" on the step that scores it. Drive to a goal to score automatically.</div></div>`;
 
   if (app.mode === 'skills') {
     const pool = [...r.snap.pool];
@@ -2390,7 +2389,7 @@ $('#f2fChk').addEventListener('change', (e) => {
   app.cfg.robot.f2f = e.target.checked;
   save();
   renderAll();
-  toast(e.target.checked ? 'Front scoring allowed. Moves still score with the back — pick "Front" under "Scores with" on a move to switch it (and the moves after it). Front scoring turns the held pin/stack upside down.' : 'Front scoring off: only the back scores.', 'ok');
+  toast(e.target.checked ? 'Front scoring allowed. Moves still score with the back — pick "Front" under "Scores with" on a move to switch it (and the moves after it). Front scoring puts each held piece in upside down (the pin goes in top-first).' : 'Front scoring off: only the back scores.', 'ok');
 });
 document.querySelectorAll('#clickDraw button').forEach((b) => b.addEventListener('click', () => { app.cfg.ui.clickDraw = b.dataset.cd; save(); renderAll(); }));
 
