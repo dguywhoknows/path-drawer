@@ -1768,7 +1768,8 @@ function goalMove(pose, g, curve) {
       const want = r.startPose.th, q = segs[segs.length - 1].pts.slice(-1)[0];
       segs.push({ pts: [q.slice(), q.slice()], curve: false, reverse: false, ends: [want, want], turn: true });
     }
-    return { kind: 'segs', segs, trace: true };
+    const fin = previewOf({ kind: 'segs', segs }).pose, c = Math.cos(fin.th) * L / 2, s = Math.sin(fin.th) * L / 2;
+    if ((Math.hypot(fin.x - c - g.x, fin.y - s - g.y) < Math.hypot(fin.x + c - g.x, fin.y + s - g.y)) === sb) return { kind: 'segs', segs, trace: true };
   }
   if (ld) {
     const stage = [ld[0], loaderEnd(ld)[1] + 8];
