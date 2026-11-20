@@ -1340,7 +1340,7 @@ function renderSide() {
   if (cloud && Cloud.err) h += `<div class="msg err">${esc(Cloud.err)}</div>`;
   if (!cloud && Auth.enabled) h += `<div class="muted" style="margin-bottom:6px">Saving in this browser. <a href="login.html">Sign in</a> to keep your paths in your account.</div>`;
   h += `<div class="row"><label>Name</label><input type="text" id="pathName" maxlength="60" placeholder="${esc(autoName(app.mode))}" value="${esc(p.name || '')}" style="flex:1"></div>`;
-  h += `<div class="row"><button class="btn small primary" id="myPaths">My paths</button><button class="btn small" data-newpath="${app.mode}">+ New ${app.mode} path</button></div>`;
+  h += `<div class="row"><button class="btn small primary" id="myPaths">My paths</button><button class="btn small" data-newpath="${app.mode}">+ New ${app.mode} path</button><button class="btn small" id="dupPath" title="Make a copy of this path and open it">Duplicate</button></div>`;
   if (cloud && Cloud.rows) {
     const local = libLoad().filter((e) => !Cloud.rows.some((r) => r.mode === e.mode && r.name === e.name));
     if (local.length) h += `<div class="row" style="margin-top:8px"><span class="muted" style="flex:1">${local.length} path${local.length > 1 ? 's' : ''} saved only in this browser.</span><button class="btn small" id="uploadLocal">Upload to account</button></div>`;
@@ -1500,9 +1500,9 @@ const Store = {
   },
 };
 Cloud.keep = (row) => { Cloud.rows = (Cloud.rows || []).filter((r) => r.id !== row.id).concat(row); return row; };
-Cloud.save = async (p, mode) => {
+Cloud.save = async (p, mode, cfg) => {
   const c = await Auth.client(), now = new Date().toISOString();
-  const data = () => ({ plan: JSON.parse(JSON.stringify(p)), cfg: cfgSnap() });
+  const data = () => ({ plan: JSON.parse(JSON.stringify(p)), cfg: cfg || cfgSnap() });
   if (!p.cid) { const hit = (Cloud.rows || []).find((r) => r.mode === mode && r.name === p.name); if (hit) p.cid = hit.id; }
   for (let k = 0; k < 20; k++) {
     const q = p.cid
@@ -1520,11 +1520,11 @@ Cloud.save = async (p, mode) => {
   }
   throw new Error('Could not find a free name for this path.');
 };
-function localSave(p, mode) {
+function localSave(p, mode, cfg) {
   const lib = libLoad();
   if (!p.lid) { const hit = lib.find((e) => e.mode === mode && e.name === p.name); p.lid = hit ? hit.id : Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
   while (lib.some((e) => e.id !== p.lid && e.mode === mode && e.name === p.name)) p.name = bumpName(p.name);
-  const entry = { id: p.lid, name: p.name, mode, plan: JSON.parse(JSON.stringify(p)), cfg: cfgSnap(), updated: Date.now() };
+  const entry = { id: p.lid, name: p.name, mode, plan: JSON.parse(JSON.stringify(p)), cfg: cfg || cfgSnap(), updated: Date.now() };
   if (!libStore(lib.some((e) => e.id === p.lid) ? lib.map((e) => (e.id === p.lid ? entry : e)) : lib.concat(entry))) throw new Error("Browser storage is full or blocked.");
 }
 function renamePath(v) {
@@ -1554,6 +1554,26 @@ async function openPath(id) {
   if (location.hash) history.pushState('', '', location.pathname + location.search);
   route();
   resimulate();
+}
+async function duplicatePath(id) {
+  await Store.flush();
+  const e = id ? libEntries().find((x) => x.id === id) : null, mode = e ? e.mode : app.mode;
+  const cp = JSON.parse(JSON.stringify(e ? e.plan : plan()));
+  const names = new Set(libEntries().filter((x) => x.mode === mode).map((x) => x.name));
+  let name = `${(e ? e.name : cp.name) || cap(mode) + ' path'} copy`.slice(0, 60);
+  while (names.has(name)) name = bumpName(name);
+  delete cp.cid;
+  delete cp.lid;
+  cp.name = name;
+  cp.keep = true;
+  const cfg = e && e.cfg ? (e.cfg.robot || e.cfg.motion ? e.cfg : { motion: e.cfg }) : cfgSnap();
+  try {
+    if (Cloud.on()) await Cloud.save(cp, mode, cfg);
+    else localSave(cp, mode, cfg);
+  } catch (err) { return toast(cloudErr(err), 'err'); }
+  toast(`Made a copy: "${cp.name}".`, 'ok');
+  if (!id) return openPath(cp[idKey()]);
+  renderSide();
 }
 async function newPath(mode) {
   await Store.flush();
@@ -1610,7 +1630,7 @@ function renderHome() {
   if (cloud && Cloud.err) h += `<div class="msg err">${esc(Cloud.err)}</div>`;
   else if (cloud && !Cloud.rows) h += `<div class="muted">Loading your paths…</div>`;
   else if (!list.length) h += `<div class="homeEmpty">No paths yet. Press <b>+ New match path</b> or <b>+ New skills path</b> to start one.</div>`;
-  h += `<div class="pgrid">${list.map((e) => `<div class="pcard ${open(e) ? 'cur' : ''}" data-open="${e.id}" title="Open"><canvas width="240" height="240" data-thumb="${e.id}"></canvas><div class="pmeta"><div class="pn" title="${esc(e.name)}">${esc(e.name)}</div><div class="muted"><span class="badge">${e.mode}</span> ${((n) => `${n} move${n === 1 ? '' : 's'}`)(Math.max(0, ((e.plan && e.plan.steps) || []).length - 1))} · ${ago(e.updated)}${open(e) ? ' · open' : ''}</div></div><div class="pact"><button class="btn small" data-libren="${e.id}">Rename</button><button class="btn small danger" data-libdel="${e.id}">Delete</button></div></div>`).join('')}</div></div>`;
+  h += `<div class="pgrid">${list.map((e) => `<div class="pcard ${open(e) ? 'cur' : ''}" data-open="${e.id}" title="Open"><canvas width="240" height="240" data-thumb="${e.id}"></canvas><div class="pmeta"><div class="pn" title="${esc(e.name)}">${esc(e.name)}</div><div class="muted"><span class="badge">${e.mode}</span> ${((n) => `${n} move${n === 1 ? '' : 's'}`)(Math.max(0, ((e.plan && e.plan.steps) || []).length - 1))} · ${ago(e.updated)}${open(e) ? ' · open' : ''}</div></div><div class="pact"><button class="btn small" data-libren="${e.id}">Rename</button><button class="btn small" data-libdup="${e.id}">Duplicate</button><button class="btn small danger" data-libdel="${e.id}">Delete</button></div></div>`).join('')}</div></div>`;
   $('#home').innerHTML = h;
   $('#home').querySelectorAll('canvas[data-thumb]').forEach((cvs) => drawThumb(cvs, list.find((e) => e.id === cvs.dataset.thumb)));
 }
@@ -1622,9 +1642,10 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 $('#home').addEventListener('click', (e) => {
-  const t = e.target.closest('[data-newpath],[data-libren],[data-libdel],[data-open],#homeBack');
+  const t = e.target.closest('[data-newpath],[data-libren],[data-libdup],[data-libdel],[data-open],#homeBack');
   if (!t) return;
   if (t.dataset.newpath) return newPath(t.dataset.newpath);
+  if (t.dataset.libdup) return duplicatePath(t.dataset.libdup);
   if (t.dataset.libren) return renameSaved(t.dataset.libren);
   if (t.dataset.libdel) return deleteSaved(t.dataset.libdel);
   if (t.id === 'homeBack') { history.pushState('', '', location.pathname + location.search); return route(); }
@@ -2372,6 +2393,7 @@ $('#side').addEventListener('click', (e) => {
     case 'mDel': return deleteSteps(selIdx());
     case 'mNone': app.multi = new Set(); return renderSide();
     case 'myPaths': location.hash = '#paths'; return;
+    case 'dupPath': return duplicatePath(null);
     case 'uploadLocal': return uploadLocal();
     case 'bezEdit': return edit(() => { makeBez(step, app.sim.res[app.sel].prof.P); });
     case 'bezReset': return edit(() => { clearBez(step); });
