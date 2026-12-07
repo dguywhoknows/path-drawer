@@ -691,8 +691,9 @@ function junctions(p, res) {
     const a = p.steps[i], b = p.steps[i + 1], ra = res[i], rb = res[i + 1];
     if (a.type !== 'seg' || b.type !== 'seg' || a.turn || b.turn || !ra.prof || !rb.prof) continue;
     if (ra.prof.len < 0.5 || rb.prof.len < 0.5 || gapOf(p, a, i) > 0 || !!a.reverse !== !!b.reverse) continue;
-    if (Math.abs(rb.turnRaw) > 0.06 || (ra.scoreMsg && ra.scoreMsg.kind === 'ok') || (a.drops && a.drops.length)) continue;
-    J[i] = Math.min(ra.prof.capEnd * ra.speed, rb.prof.capStart * rb.speed);
+    if ((ra.scoreMsg && ra.scoreMsg.kind === 'ok') || (a.drops && a.drops.length)) continue;
+    const corner = Math.abs(rb.turnRaw) > 0.06 ? Math.max(0.25, 1 - Math.abs(rb.turnRaw) / Math.PI) : 1;
+    J[i] = Math.min(ra.prof.capEnd * ra.speed, rb.prof.capStart * rb.speed) * corner;
   }
   for (let i = n - 2; i >= 1; i--) if (J[i]) J[i] = Math.min(J[i], Math.sqrt(J[i + 1] ** 2 + 2 * M.a * res[i + 1].speed ** 2 * res[i + 1].prof.len));
   for (let i = 1; i < n - 1; i++) if (J[i]) J[i] = Math.min(J[i], Math.sqrt(J[i - 1] ** 2 + 2 * M.a * res[i].speed ** 2 * res[i].prof.len));
@@ -737,11 +738,12 @@ function simRun(J) {
       const th0 = prof.ang[0] + (r.rev ? Math.PI : 0);
       const d = wrap(th0 - pose.th);
       r.turnRaw = d;
-      r.turnD = Math.abs(d) < 0.017 || (J && J[i - 1] > 0) ? 0 : d;
+      r.turnD = Math.abs(d) < 0.017 ? 0 : d;
+      r.turnOnMove = prof.len >= 0.5 && !step.turn;
       r.vIn = prof.v0 * r.speed;
       r.vOut = prof.v1 * r.speed;
       r.turnDur = turnTime(Math.abs(r.turnD)) / r.speed;
-      r.driveStart = t + r.turnDur;
+      r.driveStart = t + (r.turnOnMove ? 0 : r.turnDur);
       r.driveEnd = r.driveStart + prof.total;
       t = r.driveEnd;
       const n = prof.P.length - 1;
@@ -773,7 +775,9 @@ function frameAt(t) {
       const ang = r.startPose.th + Math.sign(r.turnD) * turnDist(Math.abs(r.turnD), tau * r.speed);
       return { st: applyTracks(prevSnap, r, t), pose: { x: r.startPose.x, y: r.startPose.y, th: ang }, k };
     }
-    return { st: applyMid(applyTracks(prevSnap, r, t), r, t), pose: poseOnProfile(r.prof, t - r.driveStart, r.rev), k };
+    const pose = poseOnProfile(r.prof, t - r.driveStart, r.rev), tau = (t - r.driveStart) * Math.max(1, r.turnDur / Math.max(r.prof.total, 1e-6));
+    if (r.turnOnMove && r.turnD && tau < r.turnDur) pose.th -= r.turnD - Math.sign(r.turnD) * turnDist(Math.abs(r.turnD), tau * r.speed);
+    return { st: applyMid(applyTracks(prevSnap, r, t), r, t), pose, k };
   }
   if (!r.prof && k === 0 && t < r.driveEnd) return { st: prevSnap, pose: r.pose, k };
   return { st: r.snap, pose: r.pose, k };
@@ -1241,7 +1245,7 @@ function renderSide() {
   h += `<div class="row" style="margin-top:8px"><label>All moves ×</label><input type="range" id="globalR" min="0.25" max="2" step="0.05" value="${gs}" style="flex:1"><input type="number" id="global" min="0.1" max="3" step="0.05" value="${gs}" style="width:64px"></div>`;
   h += `<div class="muted">Multiplies every move's speed in this path (on top of each move's own Speed ×).</div>`;
   h += `<div class="row" style="margin-top:8px"><label>Gap between moves</label><input type="number" id="pgap" min="0" step="50" value="${+p.gap || 0}" style="width:80px"><span class="muted">ms</span></div>`;
-  h += `<div class="muted">Pause after every move. At 0 the moves flow into each other without stopping — the robot still stops when it has to turn in place, change direction or score.</div></div>`;
+  h += `<div class="muted">Pause after every move. At 0 the moves flow into each other without stopping, turning while they drive — the robot only stops to change between forward and reverse, or to score.</div></div>`;
 
   h += `<div class="card"><h3>${step.type === 'start' ? 'Start' : 'Step ' + app.sel}${step.type === 'seg' ? ` <span><button class="btn small" id="copyBtn">Copy</button> <button class="btn small danger" id="delStep">Delete</button></span>` : ''}</h3>`;
   if (step.type === 'start') {
@@ -1253,7 +1257,7 @@ function renderSide() {
     h += `<div class="row"><label>Leading</label><div class="seg" id="dirSeg"><button data-rev="0" class="${!step.reverse ? 'on' : ''}">Front</button><button data-rev="1" class="${step.reverse ? 'on' : ''}">Back</button></div></div>`;
     const spd = +step.speed || 1;
     h += `<div class="row"><label>Speed ×</label><input type="range" id="speedR" min="0.25" max="2" step="0.05" value="${spd}" style="flex:1"><input type="number" id="speed" min="0.1" max="3" step="0.05" value="${spd}" style="width:64px"></div>`;
-    h += `<div class="muted">Turn ${(Math.abs(r.turnD) * 180 / Math.PI).toFixed(0)}° (${fmtT(r.turnDur)}) · drive ${r.prof.len.toFixed(1)}" (${fmtT(r.driveEnd - r.driveStart)})</div><div class="muted">Ends at (${fmtXY(r.pose.x, r.pose.y)}) facing ${Math.round(thToH(r.pose.th))}°${r.vOut > 0.5 ? ` · flows into the next move at ${r.vOut.toFixed(0)} in/s` : ''}</div>`;
+    h += `<div class="muted">Turn ${(Math.abs(r.turnD) * 180 / Math.PI).toFixed(0)}° (${r.turnOnMove && r.turnD ? 'while driving' : fmtT(r.turnDur)}) · drive ${r.prof.len.toFixed(1)}" (${fmtT(r.driveEnd - r.driveStart)})</div><div class="muted">Ends at (${fmtXY(r.pose.x, r.pose.y)}) facing ${Math.round(thToH(r.pose.th))}°${r.vOut > 0.5 ? ` · flows into the next move at ${r.vOut.toFixed(0)} in/s` : ''}</div>`;
     if (step.arc) {
       const a = step.arc, g = GOALS.find((x) => x.id === a.g);
       h += `<div class="row" style="margin-top:8px"><label>Swing</label><span class="muted">around ${g ? g.name : 'goal'} · ${(a.sweep * 180 / Math.PI).toFixed(0)}° of arc · r ${a.r.toFixed(1)}"</span></div>`;
