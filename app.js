@@ -284,13 +284,13 @@ function chaikin(pts, iters) {
   return p;
 }
 
-function buildProfile(pts) {
+function buildProfile(pts, v0 = 0, v1 = 0) {
   const M = app.cfg.motion;
   const P = resample(pts, 0.5);
   const n = P.length;
   if (n < 2) {
     const a = 0;
-    return { P: [P[0], P[0]], s: [0, 0], t: [0, 0], ang: [a, a], total: 0, len: 0 };
+    return { P: [P[0], P[0]], s: [0, 0], t: [0, 0], ang: [a, a], total: 0, len: 0, capStart: 0, capEnd: 0 };
   }
   const s = [0], seg = [0], hd = [];
   for (let i = 1; i < n; i++) {
@@ -310,16 +310,17 @@ function buildProfile(pts) {
     if (i > 0 && i < n - 1) k = Math.abs(wrap(hd[i] - hd[i - 1])) / Math.max((seg[i] + seg[i + 1]) / 2, 1e-6);
     v[i] = k > 1e-6 ? Math.min(M.v, Math.sqrt(M.alat / k)) : M.v;
   }
-  v[0] = 0;
+  const capStart = n > 2 ? v[1] : M.v, capEnd = n > 2 ? v[n - 2] : M.v;
+  v[0] = Math.min(v0, capStart);
   for (let i = 1; i < n; i++) v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * M.a * seg[i]));
-  v[n - 1] = 0;
+  v[n - 1] = Math.min(v1, capEnd, v[n - 1]);
   for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * M.a * seg[i + 1]));
   const t = [0];
   for (let i = 1; i < n; i++) {
     const avg = (v[i] + v[i - 1]) / 2;
     t[i] = t[i - 1] + (avg > 1e-3 ? seg[i] / avg : Math.sqrt(2 * seg[i] / M.a));
   }
-  return { P, s, t, ang, total: t[n - 1], len: s[n - 1] };
+  return { P, s, t, ang, total: t[n - 1], len: s[n - 1], capStart, capEnd, v0: v[0], v1: v[n - 1] };
 }
 
 function turnTime(d) {
@@ -679,7 +680,29 @@ function reattach(step, start) {
   }
 }
 
+function gapOf(p, step, i) {
+  if (step.gap != null) return Math.max(0, +step.gap || 0);
+  if (+step.delay > 0) return +step.delay;
+  return step.type === 'seg' && i < p.steps.length - 1 ? Math.max(0, +p.gap || 0) : 0;
+}
+function junctions(p, res) {
+  const M = app.cfg.motion, n = p.steps.length, J = new Array(n).fill(0);
+  for (let i = 1; i < n - 1; i++) {
+    const a = p.steps[i], b = p.steps[i + 1], ra = res[i], rb = res[i + 1];
+    if (a.type !== 'seg' || b.type !== 'seg' || a.turn || b.turn || !ra.prof || !rb.prof) continue;
+    if (ra.prof.len < 0.5 || rb.prof.len < 0.5 || gapOf(p, a, i) > 0 || !!a.reverse !== !!b.reverse) continue;
+    if (Math.abs(rb.turnRaw) > 0.06 || (ra.scoreMsg && ra.scoreMsg.kind === 'ok') || (a.drops && a.drops.length)) continue;
+    J[i] = Math.min(ra.prof.capEnd * ra.speed, rb.prof.capStart * rb.speed);
+  }
+  for (let i = n - 2; i >= 1; i--) if (J[i]) J[i] = Math.min(J[i], Math.sqrt(J[i + 1] ** 2 + 2 * M.a * res[i + 1].speed ** 2 * res[i + 1].prof.len));
+  for (let i = 1; i < n - 1; i++) if (J[i]) J[i] = Math.min(J[i], Math.sqrt(J[i - 1] ** 2 + 2 * M.a * res[i].speed ** 2 * res[i].prof.len));
+  return J;
+}
 function simulate() {
+  const first = simRun(null), J = junctions(plan(), first.res);
+  return J.some((v) => v > 0) ? simRun(J) : first;
+}
+function simRun(J) {
   const p = plan(), F = buildField(app.mode, p.alliance), st = F.state;
   st.orient = { ...p.orient };
   const initial = cloneState(st);
@@ -697,7 +720,8 @@ function simulate() {
       }
       if (!shaped && step.ends && !step.arc) shaped = { pts: step.pts, startTravel: step.ends[0], endTravel: step.ends[1] };
       if (shaped) step.pts = shaped.pts;
-      const prof = buildProfile(step.pts);
+      r.speed = Math.min(3, Math.max(0.1, +step.speed || 1)) * Math.min(3, Math.max(0.1, +p.speed || 1));
+      const prof = buildProfile(step.pts, J ? (J[i - 1] || 0) / r.speed : 0, J ? (J[i] || 0) / r.speed : 0);
       if (shaped && shaped.endTravel != null) prof.ang[prof.ang.length - 1] = shaped.endTravel;
       if (shaped && shaped.startTravel != null) prof.ang[0] = shaped.startTravel;
       if (step.arc) {
@@ -707,13 +731,15 @@ function simulate() {
         prof.ang[m] = arcHeading(a, a.a0 + a.s * a.sweep, false);
         for (let j = 1; j <= m; j++) prof.ang[j] = prof.ang[j - 1] + wrap(prof.ang[j] - prof.ang[j - 1]);
       }
-      r.speed = Math.min(3, Math.max(0.1, +step.speed || 1)) * Math.min(3, Math.max(0.1, +p.speed || 1));
       if (r.speed !== 1) { prof.t = prof.t.map((x) => x / r.speed); prof.total /= r.speed; }
       r.prof = prof;
       r.rev = !!step.reverse;
       const th0 = prof.ang[0] + (r.rev ? Math.PI : 0);
       const d = wrap(th0 - pose.th);
-      r.turnD = Math.abs(d) < 0.017 ? 0 : d;
+      r.turnRaw = d;
+      r.turnD = Math.abs(d) < 0.017 || (J && J[i - 1] > 0) ? 0 : d;
+      r.vIn = prof.v0 * r.speed;
+      r.vOut = prof.v1 * r.speed;
       r.turnDur = turnTime(Math.abs(r.turnD)) / r.speed;
       r.driveStart = t + r.turnDur;
       r.driveEnd = r.driveStart + prof.total;
@@ -727,7 +753,8 @@ function simulate() {
     if (step.type === 'seg' && step.push) pushPieces(st, F, r, step);
     doActions(st, step, r, p, F);
     r.snap = cloneState(st);
-    t += Math.max(0, +step.delay || 0) / 1000;
+    r.gap = gapOf(p, step, i);
+    t += r.gap / 1000;
     r.t1 = t;
     res.push(r);
   });
@@ -1212,7 +1239,9 @@ function renderSide() {
   }
   const gs = +p.speed || 1;
   h += `<div class="row" style="margin-top:8px"><label>All moves ×</label><input type="range" id="globalR" min="0.25" max="2" step="0.05" value="${gs}" style="flex:1"><input type="number" id="global" min="0.1" max="3" step="0.05" value="${gs}" style="width:64px"></div>`;
-  h += `<div class="muted">Multiplies every move's speed in this path (on top of each move's own Speed ×).</div></div>`;
+  h += `<div class="muted">Multiplies every move's speed in this path (on top of each move's own Speed ×).</div>`;
+  h += `<div class="row" style="margin-top:8px"><label>Gap between moves</label><input type="number" id="pgap" min="0" step="50" value="${+p.gap || 0}" style="width:80px"><span class="muted">ms</span></div>`;
+  h += `<div class="muted">Pause after every move. At 0 the moves flow into each other without stopping — the robot still stops when it has to turn in place, change direction or score.</div></div>`;
 
   h += `<div class="card"><h3>${step.type === 'start' ? 'Start' : 'Step ' + app.sel}${step.type === 'seg' ? ` <span><button class="btn small" id="copyBtn">Copy</button> <button class="btn small danger" id="delStep">Delete</button></span>` : ''}</h3>`;
   if (step.type === 'start') {
@@ -1224,7 +1253,7 @@ function renderSide() {
     h += `<div class="row"><label>Leading</label><div class="seg" id="dirSeg"><button data-rev="0" class="${!step.reverse ? 'on' : ''}">Front</button><button data-rev="1" class="${step.reverse ? 'on' : ''}">Back</button></div></div>`;
     const spd = +step.speed || 1;
     h += `<div class="row"><label>Speed ×</label><input type="range" id="speedR" min="0.25" max="2" step="0.05" value="${spd}" style="flex:1"><input type="number" id="speed" min="0.1" max="3" step="0.05" value="${spd}" style="width:64px"></div>`;
-    h += `<div class="muted">Turn ${(Math.abs(r.turnD) * 180 / Math.PI).toFixed(0)}° (${fmtT(r.turnDur)}) · drive ${r.prof.len.toFixed(1)}" (${fmtT(r.driveEnd - r.driveStart)})</div><div class="muted">Ends at (${fmtXY(r.pose.x, r.pose.y)}) facing ${Math.round(thToH(r.pose.th))}°</div>`;
+    h += `<div class="muted">Turn ${(Math.abs(r.turnD) * 180 / Math.PI).toFixed(0)}° (${fmtT(r.turnDur)}) · drive ${r.prof.len.toFixed(1)}" (${fmtT(r.driveEnd - r.driveStart)})</div><div class="muted">Ends at (${fmtXY(r.pose.x, r.pose.y)}) facing ${Math.round(thToH(r.pose.th))}°${r.vOut > 0.5 ? ` · flows into the next move at ${r.vOut.toFixed(0)} in/s` : ''}</div>`;
     if (step.arc) {
       const a = step.arc, g = GOALS.find((x) => x.id === a.g);
       h += `<div class="row" style="margin-top:8px"><label>Swing</label><span class="muted">around ${g ? g.name : 'goal'} · ${(a.sweep * 180 / Math.PI).toFixed(0)}° of arc · r ${a.r.toFixed(1)}"</span></div>`;
@@ -1261,7 +1290,8 @@ function renderSide() {
     const inh = app.sel > 0 ? endAt(app.sel - 1) : 'back';
     h += `<div class="row"><label>Scores with</label><div class="seg" id="endSeg">${[['back', 'Back'], ['front', 'Front (F → F)']].map(([k, l]) => `<button data-send="${k}" class="${r.scoreEnd === k ? 'on' : ''}">${l}</button>`).join('')}</div><span class="muted">${step.scoreEnd && step.scoreEnd !== inh ? 'changed here — later moves follow' : 'same as before'}</span></div>`;
   }
-  h += `<div class="row"><label>Delay (ms)</label><input type="number" min="0" step="50" id="delay" value="${+step.delay || 0}"><span class="muted">ends at ${fmtT(r.t1)}</span></div>`;
+  const ownGap = step.gap != null ? step.gap : +step.delay > 0 ? step.delay : '';
+  h += `<div class="row"><label>Gap after (ms)</label><input type="number" min="0" step="50" id="delay" value="${ownGap}" placeholder="${step.type === 'seg' ? +p.gap || 0 : 0}" style="width:80px"><span class="muted">${ownGap === '' ? (step.type === 'seg' ? 'path default · ' : '') : 'own gap · '}ends at ${fmtT(r.t1)}</span></div>`;
 
   if (r.goal) {
     h += `<div class="msg info" style="margin-top:8px"><b>At ${r.goal.name}</b></div>`;
@@ -2415,7 +2445,8 @@ $('#side').addEventListener('click', (e) => {
 $('#side').addEventListener('change', (e) => {
   const t = e.target, p = plan(), step = p.steps[app.sel];
   if (t.id === 'pathName') return renamePath(t.value);
-  if (t.id === 'delay') return edit(() => { step.delay = Math.max(0, Math.round(+t.value || 0)); });
+  if (t.id === 'delay') return edit(() => { delete step.delay; if (t.value.trim() === '') delete step.gap; else step.gap = Math.max(0, Math.round(+t.value || 0)); });
+  if (t.id === 'pgap') { record('pgap'); p.gap = Math.max(0, Math.round(+t.value || 0)); return resimulate(); }
   if (t.id === 'noScore') return edit(() => { step.noScore = t.checked; });
   if (t.id === 'push') return edit(() => { step.push = t.checked; });
   if (t.id === 'repN') { app.repN = Math.max(1, Math.min(app.sel, Math.round(+t.value || 1))); return renderSide(); }
