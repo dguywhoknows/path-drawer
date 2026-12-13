@@ -133,12 +133,12 @@ function buildField(mode, alliance) {
   }
   const pool = [];
   if (mode === 'skills') {
-    for (let i = 0; i < 3; i++) pool.push({ id: `mlR${i}`, kind: 'pin', top: 'red', bottom: 'yellow' });
-    for (let i = 0; i < 4; i++) pool.push({ id: `mlB${i}`, kind: 'pin', top: 'blue', bottom: 'yellow' });
-    for (let i = 0; i < 7; i++) pool.push({ id: `mlC${i}`, kind: 'cup', top: 'clear' });
+    for (let i = 0; i < 3; i++) pool.push({ id: `mlR${i}`, kind: 'pin', top: 'yellow', bottom: 'red' });
+    for (let i = 0; i < 4; i++) pool.push({ id: `mlB${i}`, kind: 'pin', top: 'yellow', bottom: 'blue' });
+    for (let i = 0; i < 7; i++) pool.push({ id: `mlC${i}`, kind: 'cup', top: 'opaque' });
   } else {
-    for (let i = 0; i < 7; i++) pool.push({ id: `mlP${i}`, kind: 'pin', top: alliance, bottom: 'yellow' });
-    for (let i = 0; i < 7; i++) pool.push({ id: `mlC${i}`, kind: 'cup', top: 'clear' });
+    for (let i = 0; i < 7; i++) pool.push({ id: `mlP${i}`, kind: 'pin', top: 'yellow', bottom: alliance });
+    for (let i = 0; i < 7; i++) pool.push({ id: `mlC${i}`, kind: 'cup', top: 'opaque' });
   }
   for (const p of pool) { p.matchload = true; defs[p.id] = p; }
   const pre = { id: 'preload', kind: 'pin', top: mode === 'skills' ? 'red' : alliance, bottom: 'yellow', preload: true };
