@@ -2027,14 +2027,15 @@ function aheadMove(pose, g, sb) {
     return Math.hypot(q[0] - a[0] - dx * t, q[1] - a[1] - dy * t);
   };
   let best = null;
-  for (const a of [1, 3, 5, 7].map((k) => k * Math.PI / 4)) {
+  for (const k of [2, 6, 1, 3, 5, 7]) {
+    const a = k * Math.PI / 4, axis = k % 2 === 0;
     const room = Math.min((Math.cos(a) < 0 ? g.x - R : 144 - R - g.x) / Math.abs(Math.cos(a)), (Math.sin(a) < 0 ? g.y - R : 144 - R - g.y) / Math.abs(Math.sin(a)));
-    const D = Math.min(L / 2 + 12, room);
+    const D = Math.min(L / 2 + (axis ? 8 : 12), room);
     if (D < L / 2 + 4) continue;
     const A = [g.x + Math.cos(a) * D, g.y + Math.sin(a) * D];
     const head = sb ? a : a + Math.PI, travel = head + (r1 ? Math.PI : 0), turn = Math.abs(wrap(travel - Math.PI / 2));
     if (turn > 1.6 || segDist([g.x, g.y], E, A) < L / 2 + 3) continue;
-    const cost = turn + Math.hypot(A[0] - E[0], A[1] - E[1]) / 100;
+    const cost = turn + Math.hypot(A[0] - E[0], A[1] - E[1]) / 100 + (axis ? 0 : 1);
     if (!best || cost < best.cost) best = { A, a, head, cost };
   }
   if (!best) return null;
