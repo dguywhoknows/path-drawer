@@ -69,6 +69,7 @@ function newPlan(mode, alliance) {
     steps: [{ type: 'start', pickups: [], drops: [], toggles: {}, delay: 0 }],
     orient: {},
     fit: {},
+    mlv: 2,
   };
 }
 const plan = () => app.plans[app.mode];
@@ -82,6 +83,18 @@ function mergeCfg(c) {
   app.cfg = { robot: { ...app.cfg.robot, ...c.robot }, motion: { ...app.cfg.motion, ...c.motion }, ui: { ...app.cfg.ui, ...c.ui } };
   if (app.cfg.robot.scoring === 'frontFront') { app.cfg.robot.scoring = 'frontBack'; app.cfg.robot.f2f = true; }
 }
+function migratePlan(pl) {
+  if (!pl || pl.mlv === 2) return pl;
+  const ml = (k) => /^ml[PRBC]\d/.test(k);
+  for (const st of pl.steps || []) {
+    if (!st.flip) continue;
+    for (const k of Object.keys(st.flip)) if (ml(k)) delete st.flip[k];
+    if (!Object.keys(st.flip).length) delete st.flip;
+  }
+  for (const k of Object.keys(pl.orient || {})) if (ml(k)) delete pl.orient[k];
+  pl.mlv = 2;
+  return pl;
+}
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem('pathdrawer.v1'));
@@ -93,6 +106,7 @@ function load() {
     }
   } catch (e) {}
   for (const m of ['match', 'skills']) if (!app.plans[m]) app.plans[m] = newPlan(m);
+  for (const m in app.plans) migratePlan(app.plans[m]);
   for (const m in app.plans) if (app.plans[m].speed == null && +app.cfg.motion.global && +app.cfg.motion.global !== 1) app.plans[m].speed = +app.cfg.motion.global;
   delete app.cfg.motion.global;
 }
@@ -1574,7 +1588,7 @@ async function openPath(id) {
   stopPlay();
   app.mode = e.mode;
   record();
-  const pl = JSON.parse(JSON.stringify(e.plan));
+  const pl = migratePlan(JSON.parse(JSON.stringify(e.plan)));
   pl.name = e.name;
   pl[idKey()] = e.id;
   app.plans[e.mode] = pl;
@@ -1591,7 +1605,7 @@ async function openPath(id) {
 async function duplicatePath(id) {
   await Store.flush();
   const e = id ? libEntries().find((x) => x.id === id) : null, mode = e ? e.mode : app.mode;
-  const cp = JSON.parse(JSON.stringify(e ? e.plan : plan()));
+  const cp = migratePlan(JSON.parse(JSON.stringify(e ? e.plan : plan())));
   const names = new Set(libEntries().filter((x) => x.mode === mode).map((x) => x.name));
   let name = `${(e ? e.name : cp.name) || cap(mode) + ' path'} copy`.slice(0, 60);
   while (names.has(name)) name = bumpName(name);
