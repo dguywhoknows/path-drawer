@@ -1387,7 +1387,7 @@ function renderSide() {
   if (cloud && Cloud.err) h += `<div class="msg err">${esc(Cloud.err)}</div>`;
   if (!cloud && Auth.enabled) h += `<div class="muted" style="margin-bottom:6px">Saving in this browser. <a href="login.html">Sign in</a> to keep your paths in your account.</div>`;
   h += `<div class="row"><label>Name</label><input type="text" id="pathName" maxlength="60" placeholder="${esc(autoName(app.mode))}" value="${esc(p.name || '')}" style="flex:1"></div>`;
-  h += `<div class="row"><button class="btn small primary" id="myPaths">My paths</button><button class="btn small" data-newpath="${app.mode}">+ New ${app.mode} path</button><button class="btn small" id="dupPath" title="Make a copy of this path and open it">Duplicate</button></div>`;
+  h += `<div class="row"><button class="btn small primary" id="myPaths">My paths</button><button class="btn small" data-newpath="${app.mode}">+ New ${app.mode} path</button><button class="btn small" id="dupPath" title="Make a copy of this path and open it">Duplicate</button><button class="btn small" id="toOther" title="Make a ${app.mode === 'match' ? 'skills' : 'match'} copy of this path and open it">Copy to ${app.mode === 'match' ? 'Skills' : 'Match'}</button></div>`;
   if (cloud && Cloud.rows) {
     const local = libLoad().filter((e) => !Cloud.rows.some((r) => r.mode === e.mode && r.name === e.name));
     if (local.length) h += `<div class="row" style="margin-top:8px"><span class="muted" style="flex:1">${local.length} path${local.length > 1 ? 's' : ''} saved only in this browser.</span><button class="btn small" id="uploadLocal">Upload to account</button></div>`;
@@ -1602,12 +1602,28 @@ async function openPath(id) {
   route();
   resimulate();
 }
-async function duplicatePath(id) {
+function remapLoads(pl, from, to) {
+  const order = from === 'skills' ? ['mlR0', 'mlR1', 'mlR2', 'mlB0', 'mlB1', 'mlB2', 'mlB3'] : [0, 1, 2, 3, 4, 5, 6].map((i) => `mlP${i}`);
+  const dest = to === 'skills' ? (pl.alliance === 'blue' ? ['mlB0', 'mlB1', 'mlB2', 'mlB3', 'mlR0', 'mlR1', 'mlR2'] : ['mlR0', 'mlR1', 'mlR2', 'mlB0', 'mlB1', 'mlB2', 'mlB3']) : [0, 1, 2, 3, 4, 5, 6].map((i) => `mlP${i}`);
+  const m = (k) => (order.includes(k) ? dest[order.indexOf(k)] : k);
+  const keys = (o) => (o ? Object.fromEntries(Object.entries(o).map(([k, v]) => [m(k), v])) : o);
+  for (const st of pl.steps) {
+    if (st.pickups) st.pickups = st.pickups.map(m);
+    if (st.flip) st.flip = keys(st.flip);
+  }
+  pl.orient = keys(pl.orient) || {};
+  pl.fit = keys(pl.fit) || {};
+}
+async function duplicatePath(id, target) {
   await Store.flush();
-  const e = id ? libEntries().find((x) => x.id === id) : null, mode = e ? e.mode : app.mode;
+  const e = id ? libEntries().find((x) => x.id === id) : null, from = e ? e.mode : app.mode, mode = target || from;
   const cp = migratePlan(JSON.parse(JSON.stringify(e ? e.plan : plan())));
+  if (mode !== from) {
+    remapLoads(cp, from, mode);
+    if (mode === 'skills') cp.alliance = 'red';
+  }
   const names = new Set(libEntries().filter((x) => x.mode === mode).map((x) => x.name));
-  let name = `${(e ? e.name : cp.name) || cap(mode) + ' path'} copy`.slice(0, 60);
+  let name = `${(e ? e.name : cp.name) || cap(from) + ' path'}${mode !== from ? ` (${mode})` : ' copy'}`.slice(0, 60);
   while (names.has(name)) name = bumpName(name);
   delete cp.cid;
   delete cp.lid;
@@ -1618,8 +1634,8 @@ async function duplicatePath(id) {
     if (Cloud.on()) await Cloud.save(cp, mode, cfg);
     else localSave(cp, mode, cfg);
   } catch (err) { return toast(cloudErr(err), 'err'); }
-  toast(`Made a copy: "${cp.name}".`, 'ok');
-  if (!id) return openPath(cp[idKey()]);
+  toast(mode !== from ? `Copied to ${mode}: "${cp.name}".` : `Made a copy: "${cp.name}".`, 'ok');
+  if (!id || mode !== from) return openPath(cp[idKey()]);
   renderSide();
 }
 async function newPath(mode) {
@@ -2441,6 +2457,7 @@ $('#side').addEventListener('click', (e) => {
     case 'mNone': app.multi = new Set(); return renderSide();
     case 'myPaths': location.hash = '#paths'; return;
     case 'dupPath': return duplicatePath(null);
+    case 'toOther': return duplicatePath(null, app.mode === 'match' ? 'skills' : 'match');
     case 'uploadLocal': return uploadLocal();
     case 'bezEdit': return edit(() => { makeBez(step, app.sim.res[app.sel].prof.P); });
     case 'bezReset': return edit(() => { clearBez(step); });
