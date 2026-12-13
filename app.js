@@ -2020,11 +2020,36 @@ function loaderAlign(pose, ld, curve) {
   return { kind: 'segs', segs: [shapedSeg(pose, stage, false, { endH: 270, smoothStart: smooth }), { pts: [stage, end], curve: false }] };
 }
 
+function aheadMove(pose, g, sb) {
+  const L = app.cfg.robot.l, E = [pose.x, pose.y], r1 = Math.abs(wrap(Math.PI / 2 - pose.th)) > Math.PI / 2, R = Math.hypot(app.cfg.robot.w, L) / 2 + 0.5;
+  const segDist = (q, a, b) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(q[0] - a[0] - dx * t, q[1] - a[1] - dy * t);
+  };
+  let best = null;
+  for (const a of [1, 3, 5, 7].map((k) => k * Math.PI / 4)) {
+    const room = Math.min((Math.cos(a) < 0 ? g.x - R : 144 - R - g.x) / Math.abs(Math.cos(a)), (Math.sin(a) < 0 ? g.y - R : 144 - R - g.y) / Math.abs(Math.sin(a)));
+    const D = Math.min(L / 2 + 12, room);
+    if (D < L / 2 + 4) continue;
+    const A = [g.x + Math.cos(a) * D, g.y + Math.sin(a) * D];
+    const head = sb ? a : a + Math.PI, travel = head + (r1 ? Math.PI : 0), turn = Math.abs(wrap(travel - Math.PI / 2));
+    if (turn > 1.6 || segDist([g.x, g.y], E, A) < L / 2 + 3) continue;
+    const cost = turn + Math.hypot(A[0] - E[0], A[1] - E[1]) / 100;
+    if (!best || cost < best.cost) best = { A, a, head, cost };
+  }
+  if (!best) return null;
+  const end = [r2(g.x + Math.cos(best.a) * L / 2), r2(g.y + Math.sin(best.a) * L / 2)], A = best.A.map(r2);
+  const leg1 = shapedSeg(pose, A, r1, { endH: Math.round(thToH(best.head)), smoothStart: true });
+  return { kind: 'segs', segs: [leg1, { pts: [A.slice(), end], curve: false, reverse: sb }] };
+}
+
 function goalMove(pose, g, curve) {
   const L = app.cfg.robot.l, E = [pose.x, pose.y], d = Math.hypot(g.x - E[0], g.y - E[1]);
   if (d < L / 2 + 0.5) return { kind: 'none', msg: "Too close to drive straight there — move away from it first." };
   const ld = atLoader(pose);
   const sb = curEnd() !== 'front', pt = sb ? 'back' : 'front', same = sb === backOnly();
+  const ahead = ld && !curve && g.kind === (app.mode === 'skills' ? 'red' : plan().alliance) && Math.abs(g.x - E[0]) < 20 && g.y > E[1] + L ? aheadMove(pose, g, sb) : null;
+  if (ahead && same) return ahead;
   if (ld && same && !curve && Math.abs(g.x - E[0]) > L / 2 + 0.5 && g.y > E[1] + 0.5) {
     const C = [E[0], g.y], rev = Math.abs(wrap(Math.PI / 2 - pose.th)) > Math.PI / 2;
     return { kind: 'segs', segs: [{ pts: [E, C], curve: false, reverse: rev }, { pts: [C, [g.x - Math.sign(g.x - E[0]) * L / 2, g.y]], curve: false, reverse: sb }] };
@@ -2040,6 +2065,7 @@ function goalMove(pose, g, curve) {
     const fin = previewOf({ kind: 'segs', segs }).pose, c = Math.cos(fin.th) * L / 2, s = Math.sin(fin.th) * L / 2;
     if ((Math.hypot(fin.x - c - g.x, fin.y - s - g.y) < Math.hypot(fin.x + c - g.x, fin.y + s - g.y)) === sb) return { kind: 'segs', segs, trace: true };
   }
+  if (ahead) return ahead;
   if (ld) {
     const stage = [ld[0], loaderEnd(ld)[1] + 8];
     if (same) {
