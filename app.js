@@ -136,8 +136,11 @@ function buildField(mode, alliance) {
     for (let i = 0; i < 3; i++) pool.push({ id: `mlR${i}`, kind: 'pin', top: 'red', bottom: 'yellow' });
     for (let i = 0; i < 4; i++) pool.push({ id: `mlB${i}`, kind: 'pin', top: 'blue', bottom: 'yellow' });
     for (let i = 0; i < 7; i++) pool.push({ id: `mlC${i}`, kind: 'cup', top: 'clear' });
-    for (const p of pool) { p.matchload = true; defs[p.id] = p; }
+  } else {
+    for (let i = 0; i < 7; i++) pool.push({ id: `mlP${i}`, kind: 'pin', top: alliance, bottom: 'yellow' });
+    for (let i = 0; i < 7; i++) pool.push({ id: `mlC${i}`, kind: 'cup', top: 'clear' });
   }
+  for (const p of pool) { p.matchload = true; defs[p.id] = p; }
   const pre = { id: 'preload', kind: 'pin', top: mode === 'skills' ? 'red' : alliance, bottom: 'yellow', preload: true };
   defs.preload = pre;
   return {
@@ -1345,11 +1348,11 @@ function renderSide() {
   }
   h += `<div class="muted" style="margin-top:6px">${r.scoreEnd === 'front' ? 'Shown as it would go in from the back — scoring with the front puts each piece in upside down (the pin goes in top-first), same order. ' : ''}Flip turns a piece over at this step — on the step it's picked up, or tick "Flip … as it's scored" on the step that scores it. Drive to a goal to score automatically.</div></div>`;
 
-  if (app.mode === 'skills') {
+  {
     const pool = [...r.snap.pool];
     h += `<div class="card"><h3>Match loads <span class="muted">${pool.length} left</span></h3><div class="chips">`;
     h += pool.length ? pool.map((id) => `<span class="chip add" data-pick="${id}">+ ${chipFor(F.defs[id], p.orient)}</span>`).join('') : '<span class="muted">All match loads used.</span>';
-    h += `</div><div class="muted" style="margin-top:6px">Take them at a red loader (top corners).</div></div>`;
+    h += `</div><div class="muted" style="margin-top:6px">Take them at ${app.mode === 'skills' || p.alliance === 'red' ? 'a red' : 'your'} loader (top corners).</div></div>`;
   }
 
   const f = currentFrame();
